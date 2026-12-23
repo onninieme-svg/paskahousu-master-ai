@@ -1,0 +1,2400 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Paskahousu Master AI v0.6.0</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+    
+    <style>
+        :root { --card-w: 64px; --card-h: 96px; }
+        @media (min-width: 640px) { :root { --card-w: 76px; --card-h: 110px; } }
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117;
+            color: #f0f6fc;
+            touch-action: manipulation;
+            overflow-x: hidden;
+        }
+        .mono {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        .card {
+            transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.25, 1), box-shadow 0.25s ease, opacity 0.3s ease;
+            user-select: none;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+            will-change: transform, opacity;
+        }
+        .card:hover {
+            transform: translateY(-6px);
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.6);
+        }
+        .card.selected {
+            transform: translateY(-10px) !important;
+            outline: 2px solid #3b82f6;
+            outline-offset: 1px;
+            box-shadow: 0 0 20px rgba(59, 130, 246, 0.6) !important;
+        }
+        #deck-element[aria-disabled="true"] { opacity: .58; cursor: not-allowed; }
+        #deck-element[aria-disabled="true"]:hover { transform: none; box-shadow: 0 4px 12px rgba(0,0,0,.4); }
+        .red-suit {
+            color: #dc2626;
+        }
+        #bot-thinking-indicator:not(.hidden) { display: flex; }
+        .card-size { width: var(--card-w); height: var(--card-h); flex: 0 0 auto; }
+        .hand-fan { display: flex; justify-content: center; align-items: flex-start; max-width: 100%; overflow: visible; padding: 8px 4px 14px; }
+        .hand-fan .card { margin-left: var(--fan-overlap, 0px); }
+        .hand-fan .card:first-child { margin-left: 0; }
+        .hand-fan .card.selected { z-index: 3; }
+        .black-suit {
+            color: #0f172a;
+        }
+        .felt-table {
+            background: radial-gradient(circle, #1a472a 0%, #0d2818 100%);
+            box-shadow: inset 0 0 80px rgba(0,0,0,0.8);
+        }
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(22, 27, 34, 0.5);
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #30363d;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #484f58;
+        }
+        .log-entry {
+            animation: fadeIn 0.3s ease-out forwards;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(4px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* Fixed-size animated proxy */
+        .anim-card-proxy {
+            position: fixed;
+            z-index: 9999;
+            pointer-events: none;
+            will-change: transform, opacity;
+            box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+            margin: 0 !important;
+        }
+
+        /* Discard pile organic card rotations */
+        .discard-card-0 { transform: rotate(-8deg) translate(-3px, 2px); }
+        .discard-card-1 { transform: rotate(5deg) translate(4px, -2px); }
+        .discard-card-2 { transform: rotate(-3deg) translate(-2px, -4px); }
+        .discard-card-3 { transform: rotate(9deg) translate(3px, 3px); }
+        .discard-card-4 { transform: rotate(-11deg) translate(-4px, 1px); }
+        .discard-card-5 { transform: rotate(4deg) translate(2px, -3px); }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between">
+<div id="toast-region" class="fixed top-20 right-4 z-[10000] flex flex-col gap-2 pointer-events-none" aria-live="polite"></div>
+
+<!-- Header Navigation -->
+<header class="bg-slate-900 border-b border-slate-800 sticky top-0 z-50 px-4 py-3 shadow-md">
+    <div class="max-w-7xl mx-auto flex flex-wrap justify-between items-center gap-4">
+        <div class="flex items-center space-x-3">
+            <div class="bg-gradient-to-tr from-amber-500 to-yellow-300 p-2 rounded-xl text-slate-950 font-black text-xl shadow-lg">
+                <i class="fa-solid fa-crown"></i>
+            </div>
+            <div>
+                <h1 class="text-xl font-black tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white to-slate-400">Paskahousu Master AI</h1>
+                <p class="text-xs text-slate-400">Kortteja laskeva Pelibotti & Live-Apuri (v0.6.0)</p>
+            </div>
+        </div>
+
+        <!-- Mode Selector (3 Pelitilaa) -->
+        <div class="flex flex-wrap bg-slate-800 p-1 rounded-xl border border-slate-700 gap-1">
+            <button id="mode-digital-btn" onclick="switchMode('digital')" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all duration-200 bg-blue-600 text-white shadow">
+                <i class="fa-solid fa-gamepad mr-1.5"></i>Digipeli
+            </button>
+            <button id="mode-live-btn" onclick="switchMode('live')" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-400 hover:text-white transition-all duration-200">
+                <i class="fa-solid fa-eye mr-1.5"></i>Live-Apuri
+            </button>
+            <button id="mode-physical-bot-btn" onclick="switchMode('physical-bot')" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-400 hover:text-white transition-all duration-200">
+                <i class="fa-solid fa-robot mr-1.5"></i>Fyysinen peli botin kanssa
+            </button>
+        </div>
+
+        <!-- Settings Quick Modal -->
+        <div class="flex items-center space-x-3">
+            <button onclick="toggleSettingsModal()" class="p-2 bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-300 transition border border-slate-700">
+                <i class="fa-solid fa-sliders"></i>
+            </button>
+        </div>
+    </div>
+</header>
+
+<!-- MAIN CONTAINER -->
+<main class="flex-grow flex flex-col max-w-7xl w-full mx-auto p-2 sm:p-4 gap-4">
+
+    <!-- ==================== MODE 1: DIGITAL GAME ==================== -->
+    <div id="digital-game-view" class="flex-grow flex flex-col gap-4">
+        <div class="felt-table rounded-3xl p-4 sm:p-6 flex-grow flex flex-col justify-between border-4 border-slate-800 relative min-h-[520px] overflow-hidden">
+            
+            <!-- TOP: Bot Area -->
+            <div class="flex flex-col items-center gap-2 z-10">
+                <div class="relative flex items-center gap-3 bg-slate-900/80 backdrop-blur px-4 py-2 rounded-full border border-slate-700/50 shadow-lg">
+                    <div class="w-8 h-8 rounded-full bg-indigo-600 flex items-center justify-center text-white font-bold text-xs shadow">
+                        <i class="fa-solid fa-robot"></i>
+                    </div>
+                    <div>
+                        <span class="text-sm font-bold text-slate-200">Botti</span>
+                        <span id="bot-card-count" class="text-xs text-indigo-300 ml-2 font-mono">(5 korttia)</span>
+                    </div>
+                    <div id="bot-thinking-indicator" class="hidden absolute left-full ml-2 top-1/2 -translate-y-1/2 whitespace-nowrap items-center gap-1 text-xs text-amber-400 font-medium">
+                        <i class="fa-solid fa-spinner animate-spin"></i> Laskee...
+                    </div>
+                </div>
+
+                <div id="bot-hand-display" class="hand-fan min-h-[120px] w-full">
+                    <!-- JS renders face down cards -->
+                </div>
+            </div>
+
+            <!-- TURN BANNER -->
+            <div id="turn-banner" class="flex justify-center my-1 z-20">
+                <div id="turn-banner-box" class="px-6 py-1.5 rounded-full font-black text-xs sm:text-sm tracking-wider uppercase shadow-lg transition-colors duration-300 bg-emerald-600 text-white border border-emerald-400/50">
+                    <i class="fa-solid fa-user mr-1.5"></i> Sinun vuorosi
+                </div>
+            </div>
+
+            <!-- CENTER: Deck, Played Stack & Discard Pile (Kaatopakka) -->
+            <div class="flex justify-center items-center gap-2 sm:gap-12 my-2 z-10">
+                <!-- Nostopakka (Draw Pile) -->
+                <div class="flex flex-col items-center gap-1 transition-opacity duration-500" id="deck-container">
+                    <div id="deck-element" onclick="tryDrawFromDeck()" class="card card-size bg-gradient-to-br from-indigo-900 to-slate-900 border-2 border-indigo-400/40 rounded-xl flex flex-col items-center justify-center relative overflow-hidden group shadow-xl">
+                        <i class="fa-solid fa-layer-group text-2xl text-indigo-300"></i>
+                        <span id="deck-count" class="text-xs font-bold text-slate-200 mt-2 font-mono">42 korttia</span>
+                        <span class="text-[10px] text-indigo-300/70 text-center px-1 mt-1">Nosta</span>
+                    </div>
+                    <span class="text-xs text-slate-300 font-semibold">Nostopakka</span>
+                </div>
+
+                <!-- Pelipino (Play Stack) -->
+                <div class="flex flex-col items-center gap-1">
+                    <div id="play-stack-element" class="card-size border-2 border-dashed border-slate-600/60 rounded-xl flex items-center justify-center relative">
+                        <div id="play-stack-cards" class="absolute inset-0 flex items-center justify-center">
+                            <div class="text-xs text-slate-500 font-medium text-center p-2">Pino on tyhjä</div>
+                        </div>
+                    </div>
+                    <div class="flex flex-col sm:flex-row items-center gap-1 sm:gap-2">
+                        <span class="text-xs text-slate-300 font-semibold">Pelipino</span>
+                        <span id="stack-count" class="text-xs text-amber-400 font-bold font-mono bg-slate-900/80 px-2 py-0.5 rounded-full border border-slate-700">(0)</span>
+                    </div>
+                </div>
+
+                <!-- Kaatopakka (Discard Pile) -->
+                <div class="flex flex-col items-center gap-1">
+                    <div id="discard-stack-element" class="card-size border-2 border-dashed border-rose-900/40 bg-slate-950/20 rounded-xl flex items-center justify-center relative overflow-visible">
+                        <div id="discard-stack-cards" class="absolute inset-0 flex items-center justify-center">
+                            <div class="text-xs text-slate-600 font-medium text-center p-2">Tyhjä kaatopakka</div>
+                        </div>
+                    </div>
+                    <div class="flex flex-col sm:flex-row items-center gap-1 sm:gap-2">
+                        <span class="text-xs text-slate-300 font-semibold">Kaatopakka</span>
+                        <span id="discard-count" class="text-xs text-rose-400 font-bold font-mono bg-slate-900/80 px-2 py-0.5 rounded-full border border-slate-700">(0)</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- BOTTOM: Player Area -->
+            <div class="flex flex-col items-center gap-3 z-10">
+                <div class="flex flex-wrap items-center justify-center gap-2 sm:gap-3 bg-slate-900/80 backdrop-blur px-4 py-2.5 rounded-2xl border border-slate-700/60 shadow-xl">
+                    <button id="play-cards-btn" onclick="playSelectedCards()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded-xl font-bold text-xs sm:text-sm shadow-md transition flex items-center gap-1.5">
+                        <i class="fa-solid fa-paper-plane"></i> Pelaa valitut
+                    </button>
+                    <button id="sort-cards-btn" onclick="sortPlayerHand()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold text-xs sm:text-sm shadow-md transition flex items-center gap-1.5">
+                        <i class="fa-solid fa-arrow-down-short-wide"></i> Järjestä korttisi
+                    </button>
+                    <button id="take-stack-btn" onclick="playerTakeStack()" class="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white rounded-xl font-bold text-xs sm:text-sm shadow-md transition flex items-center gap-1.5">
+                        <i class="fa-solid fa-hand-holding-hand"></i> Nosta pino
+                    </button>
+                    <button id="chance-btn" onclick="tryDrawFromDeck()" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white rounded-xl font-bold text-xs sm:text-sm shadow-md transition flex items-center gap-1.5">
+                        <i class="fa-solid fa-dice"></i> Kokeile pakasta
+                    </button>
+                </div>
+
+                <!-- Player Cards -->
+                <div id="player-hand-display" class="hand-fan w-full min-h-[120px]">
+                    <!-- Player cards rendered here -->
+                </div>
+                <div class="text-xs text-slate-300 font-medium">Sinun kätesi (<span id="player-card-count">5</span> korttia, klikkaa valitaksesi)</div>
+            </div>
+
+            <!-- CONTINUATION PROMPT (Jatkolyönti Nostopakasta) -->
+            <div id="continuation-prompt" class="absolute inset-0 bg-slate-950/85 backdrop-blur-sm z-40 hidden flex-col items-center justify-center">
+                <div class="text-white font-bold text-lg sm:text-xl mb-4 tracking-wide text-center px-4 drop-shadow-md">
+                    Nostit saman kortin pakan päältä!<br><span class="text-emerald-400 text-base sm:text-lg">Haluatko jatkolyödä sen heti pöytään?</span>
+                </div>
+                <div id="continuation-card" class="mb-6"></div>
+                <div class="w-64 max-w-[80%] bg-slate-800 h-3 rounded-full overflow-hidden mb-6 border border-slate-600 shadow-inner">
+                    <div id="continuation-timer-bar" class="bg-emerald-500 h-full w-full transition-all duration-75"></div>
+                </div>
+                <div class="flex flex-col gap-2 w-64 max-w-[84%]">
+                    <button id="continuation-play-btn" class="w-full px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed border border-emerald-400 text-white rounded-xl font-black shadow-lg transition-colors flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Lyö kortti
+                    </button>
+                    <button id="continuation-skip-btn" class="w-full px-6 py-2.5 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed border border-slate-500 text-white rounded-xl font-bold shadow-lg transition-colors">
+                        Ohita ja pidä kortti kädessä
+                    </button>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- EVENT LOG & STATS PANEL -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col md:flex-row gap-4 shadow-xl">
+            <div class="flex-grow flex flex-col h-48">
+                <div class="flex justify-between items-center mb-2 pb-2 border-b border-slate-800">
+                    <h3 class="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                        <i class="fa-solid fa-list-ul"></i> Tapahtumaloki
+                    </h3>
+                    <button onclick="clearLog()" class="text-[10px] text-slate-400 hover:text-white bg-slate-800 px-2 py-0.5 rounded border border-slate-700">Tyhjennä</button>
+                </div>
+                <div id="game-log" class="flex-grow overflow-y-auto space-y-1.5 text-xs text-slate-300 mono pr-1"></div>
+            </div>
+
+            <div class="md:w-64 flex flex-col justify-between pt-2 md:pt-0 md:pl-4 border-t md:border-t-0 md:border-l border-slate-800 space-y-3">
+                <div class="space-y-2">
+                    <div class="flex justify-between items-center text-xs">
+                                    <span class="text-slate-400 font-medium">Botin vuoroarvio:</span>
+                        <span id="win-rate-text" class="font-mono font-bold text-emerald-400">50%</span>
+                    </div>
+                    <div class="w-full bg-slate-800/80 rounded-full h-2 overflow-hidden border border-slate-700/50">
+                        <div id="win-rate-bar" class="bg-gradient-to-r from-blue-500 to-emerald-400 h-2 rounded-full transition-all duration-300" style="width: 50%"></div>
+                    </div>
+                </div>
+                <button onclick="resetDigitalGame()" class="w-full py-2 bg-slate-800 hover:bg-slate-700 text-blue-400 font-bold rounded-xl text-xs transition border border-slate-700">
+                    Uusi peli
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== MODE 2: LIVE APURI ==================== -->
+    <div id="live-assistant-view" class="hidden flex-grow flex flex-col gap-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-6 flex-grow flex flex-col gap-6 shadow-2xl">
+            
+            <div class="bg-gradient-to-r from-indigo-950 to-slate-900 p-4 rounded-2xl border border-indigo-800/50 flex flex-wrap justify-between items-center gap-4">
+                <div>
+                <span class="inline-block px-2.5 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 text-xs font-bold border border-indigo-500/30 mb-1">Live-apuri</span>
+                    <h2 class="text-lg font-bold text-white">Syötä pöydän ja kätesi tilanne — Apuri neuvoo parhaan siirron</h2>
+                </div>
+                <button onclick="resetLiveAssistant()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold border border-slate-700">
+                    <i class="fa-solid fa-rotate-right mr-1"></i> Nollaa
+                </button>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 flex-grow">
+                <div class="lg:col-span-7 flex flex-col gap-4">
+                    
+                    <!-- 1. Pöydässä oleva pelipino -->
+                    <div class="bg-slate-950/70 p-4 rounded-2xl border border-slate-800 flex flex-col gap-3">
+                        <div class="flex justify-between items-center">
+                            <h3 class="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-2">
+                                <i class="fa-solid fa-layer-group"></i> 1. Pöydässä oleva pelipino
+                            </h3>
+                            <span class="text-xs text-slate-500">Päällimmäinen kortti ratkaisee</span>
+                        </div>
+
+                        <div id="live-stack-display" class="flex flex-wrap gap-2 min-h-[50px] p-2 bg-slate-900/80 rounded-xl border border-slate-800/80 items-center"></div>
+
+                        <div class="flex flex-wrap gap-2">
+                            <button onclick="openCardPicker('stack_add')" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5">
+                                <i class="fa-solid fa-plus"></i> Lisää kortti pinoon
+                            </button>
+                            <button onclick="clearLiveStack()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-rose-400 rounded-xl text-xs font-semibold border border-slate-700">
+                                <i class="fa-solid fa-fire"></i> Pino kaatui
+                            </button>
+                            <button onclick="playerTakesLiveStack()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-xl text-xs font-semibold border border-slate-700">
+                                <i class="fa-solid fa-hand-holding"></i> Nosta pino käteen
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 2. Sinun kädessä olevat kortit -->
+                    <div class="bg-slate-950/70 p-4 rounded-2xl border border-slate-800 flex flex-col gap-3">
+                        <div class="flex justify-between items-center">
+                            <h3 class="text-xs font-bold text-indigo-400 uppercase tracking-wider flex items-center gap-2">
+                                <i class="fa-solid fa-hand"></i> 2. Kädessäsi olevat kortit
+                            </h3>
+                            <span class="text-xs text-slate-500">Kädessäsi olevat kortit</span>
+                        </div>
+                        
+                        <div id="live-bot-hand" class="flex flex-wrap gap-2 min-h-[50px] p-2 bg-slate-900/80 rounded-xl border border-slate-800/80 items-center"></div>
+
+                        <div class="flex items-center gap-2">
+                            <button onclick="openCardPicker('bot_hand')" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5">
+                                <i class="fa-solid fa-plus"></i> Lisää kortti käteen
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Opponent / Deck Parameters -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div class="bg-slate-950/70 p-4 rounded-2xl border border-slate-800 flex flex-col gap-2">
+                            <label class="text-xs font-bold text-slate-400 uppercase tracking-wider">Vastustajan kortteja kädessä</label>
+                            <div class="flex items-center gap-3">
+                                <input type="number" id="live-opp-count" value="5" min="0" max="52" onchange="updateLiveEngine()" class="w-20 bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-center font-mono font-bold text-slate-200">
+                                <span class="text-xs text-slate-500">kpl</span>
+                            </div>
+                        </div>
+
+                        <div class="bg-slate-950/70 p-4 rounded-2xl border border-slate-800 flex flex-col gap-2">
+                            <label class="text-xs font-bold text-slate-400 uppercase tracking-wider">Nostopakassa kortteja jäljellä</label>
+                            <div class="flex items-center gap-3">
+                                <input type="number" id="live-deck-count" value="42" min="0" max="52" onchange="updateLiveEngine()" class="w-20 bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-center font-mono font-bold text-slate-200">
+                                <span class="text-xs text-slate-500">kpl</span>
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+
+                <!-- AI Recommendation -->
+                <div class="lg:col-span-5 flex flex-col gap-4">
+                    <div class="bg-gradient-to-b from-slate-900 to-indigo-950/40 p-6 rounded-2xl border-2 border-indigo-500/40 flex flex-col justify-between h-full shadow-xl">
+                        <div>
+                            <div class="flex items-center justify-between mb-4">
+                                <h3 class="text-sm font-bold text-indigo-300 uppercase tracking-wider flex items-center gap-2">
+                                    <i class="fa-solid fa-brain text-indigo-400"></i> Tekoälyn suositus
+                                </h3>
+                            </div>
+
+                            <div class="my-6 text-center">
+                                <div class="text-xs text-slate-400 mb-2">Paras siirto vuorollasi:</div>
+                                <div id="live-recommendation-box" class="p-6 bg-slate-950/80 rounded-2xl border border-indigo-500/30 flex flex-col items-center justify-center min-h-[140px]">
+                                    <span class="text-slate-500 text-sm">Lasketaan...</span>
+                                </div>
+                            </div>
+
+                            <div class="space-y-3 bg-slate-950/60 p-4 rounded-xl border border-slate-800">
+                                <div class="flex justify-between items-center text-xs">
+                                    <span class="text-slate-400">Arvioitu voittomahdollisuus:</span>
+                                    <span id="live-winrate" class="font-mono font-bold text-emerald-400 text-sm">--%</span>
+                                </div>
+                                <div class="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
+                                    <div id="live-winrate-bar" class="bg-emerald-400 h-2 rounded-full transition-all duration-300" style="width: 50%"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <button onclick="executeLiveBotMove()" class="w-full py-3 mt-6 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl shadow-lg transition flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-check-circle"></i> Merkitse tämä siirto tehdyksi
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== MODE 3: PHYSICAL VS BOT MODE ==================== -->
+    <div id="physical-bot-view" class="hidden flex-grow flex flex-col gap-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-6 flex-grow flex flex-col gap-6 shadow-2xl">
+            
+            <div class="bg-gradient-to-r from-emerald-950 to-slate-900 p-4 rounded-2xl border border-emerald-800/50 flex flex-wrap justify-between items-center gap-4">
+                <div>
+                    <span class="inline-block px-2.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 text-xs font-bold border border-emerald-500/30 mb-1">Fyysinen peli botin kanssa</span>
+                    <h2 class="text-lg font-bold text-white">Pelaat pöydällä oikeilla korteilla — Sovellus toimii botin aivoina</h2>
+                </div>
+                <button onclick="resetPhysicalBotMode()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold border border-slate-700">
+                    <i class="fa-solid fa-rotate-right mr-1"></i> Aloita uusi fyysinen peli
+                </button>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 flex-grow">
+                <!-- LEFT COLUMN: Bot Hand & Table Action Recording (7 cols) -->
+                <div class="lg:col-span-7 flex flex-col gap-4">
+                    
+                    <!-- 1. Bot Hand In Physical Game -->
+                    <div class="bg-slate-950/70 p-4 rounded-2xl border border-slate-800 flex flex-col gap-3">
+                        <div class="flex justify-between items-center">
+                            <h3 class="text-xs font-bold text-indigo-400 uppercase tracking-wider flex items-center gap-2">
+                                <i class="fa-solid fa-robot"></i> Botin käsi (oikeassa pelissä jaetut kortit)
+                            </h3>
+                            <span class="text-xs text-slate-500" id="phys-bot-count">0 korttia</span>
+                        </div>
+
+                        <div id="phys-bot-hand-display" class="flex flex-wrap gap-2 min-h-[50px] p-2 bg-slate-900/80 rounded-xl border border-slate-800/80 items-center"></div>
+
+                        <div class="flex flex-wrap gap-2">
+                            <button onclick="openCardPicker('phys_bot_hand')" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5">
+                                <i class="fa-solid fa-plus"></i> Lisää kortti botin käteen
+                            </button>
+                            <button onclick="openCardPicker('phys_bot_draw')" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5">
+                                <i class="fa-solid fa-layer-group"></i> Syötä botin pakasta nostama kortti
+                            </button>
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <label class="text-xs text-slate-400">Vastustajan kortit <input id="phys-opp-count" type="number" min="0" max="52" value="5" onchange="updatePhysBotEngine()" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-slate-200"></label>
+                            <label class="text-xs text-slate-400">Nostopakan kortit <input id="phys-deck-count" type="number" min="0" max="52" value="42" onchange="updatePhysBotEngine()" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-slate-200"></label>
+                        </div>
+                    </div>
+
+                    <!-- 2. Physical Stack Recording -->
+                    <div class="bg-slate-950/70 p-4 rounded-2xl border border-slate-800 flex flex-col gap-3">
+                        <div class="flex justify-between items-center">
+                            <h3 class="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-2">
+                                <i class="fa-solid fa-layer-group"></i> Pöydän pelipino (syötä pelaajan siirrot)
+                            </h3>
+                            <span class="text-xs text-slate-500" id="phys-stack-count">0 korttia</span>
+                        </div>
+
+                        <div id="phys-stack-display" class="flex flex-wrap gap-2 min-h-[50px] p-2 bg-slate-900/80 rounded-xl border border-slate-800/80 items-center"></div>
+
+                        <div class="flex flex-wrap gap-2">
+                            <button onclick="openCardPicker('phys_stack_add')" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5">
+                                <i class="fa-solid fa-plus"></i> Pelaaja laittaa kortin pinoon
+                            </button>
+                            <button onclick="clearPhysStack()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-rose-400 rounded-xl text-xs font-semibold border border-slate-700">
+                                <i class="fa-solid fa-fire"></i> Pino kaatui pöydällä
+                            </button>
+                            <button onclick="physBotTakesStack()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-xl text-xs font-semibold border border-slate-700">
+                                <i class="fa-solid fa-hand-holding"></i> Botti nosti pinon pöydältä
+                            </button>
+                        </div>
+                    </div>
+
+                </div>
+
+                <!-- RIGHT COLUMN: Bot's Direct Move Output (5 cols) -->
+                <div class="lg:col-span-5 flex flex-col gap-4">
+                    <div class="bg-gradient-to-b from-slate-900 to-emerald-950/40 p-6 rounded-2xl border-2 border-emerald-500/40 flex flex-col justify-between h-full shadow-xl">
+                        <div>
+                            <div class="flex items-center justify-between mb-4">
+                                <h3 class="text-sm font-bold text-emerald-300 uppercase tracking-wider flex items-center gap-2">
+                                    <i class="fa-solid fa-chess-board text-emerald-400"></i> BOTIN TEKEMÄ SIIRTO
+                                </h3>
+                                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 transition-colors duration-300"></span>
+                            </div>
+
+                            <div class="my-6 text-center">
+                                <div class="text-xs text-slate-400 mb-2">Tee tämä siirto fyysisesti pöydällä:</div>
+                                <div id="phys-bot-action-box" class="p-6 bg-slate-950/80 rounded-2xl border border-emerald-500/30 flex flex-col items-center justify-center min-h-[140px]">
+                                    <span class="text-slate-500 text-sm">Syötä botille kortit aloittaaksesi...</span>
+                                </div>
+                            </div>
+
+                            <div class="p-4 bg-slate-950/60 rounded-xl border border-slate-800 text-xs text-slate-400 space-y-2">
+                                <div class="font-bold text-slate-200">Käyttöohje:</div>
+                <p>1. Jaat fyysisesti 5 korttia botille ja syötät ne "Botin käsi" -osioon.</p>
+                <p>2. Kun pelaat kortin pöytään, lisää se "Pöydän pelipino" -osioon.</p>
+                                <p>3. Sovellus kertoo yllä botin parhaan siirron. Tee siirto pöydällä ja paina alla olevaa painiketta!</p>
+                            </div>
+                        </div>
+
+                        <button onclick="confirmPhysBotAction()" class="w-full py-3 mt-6 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl shadow-lg transition flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-check"></i> Vahvista botin siirto tehdyksi
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</main>
+
+<!-- CARD PICKER MODAL -->
+<div id="card-picker-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl flex flex-col gap-4">
+        <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+            <h3 id="card-picker-title" class="text-base font-bold text-white">Valitse kortti</h3>
+            <button onclick="closeCardPicker()" class="text-slate-400 hover:text-white p-1">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <div class="grid grid-cols-4 gap-2 text-center font-bold text-lg">
+            <div class="text-slate-200">♣️</div>
+            <div class="text-slate-200">♠️</div>
+            <div class="text-rose-500">♦️</div>
+            <div class="text-rose-500">♥️</div>
+        </div>
+
+        <div id="card-picker-grid" class="grid grid-cols-4 gap-2 max-h-[350px] overflow-y-auto p-1"></div>
+
+        <div class="flex justify-end pt-2 border-t border-slate-800">
+            <button onclick="closeCardPicker()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold rounded-xl">
+                Sulje
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- ENGINE SETTINGS MODAL -->
+<div id="settings-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl flex flex-col gap-4">
+        <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+            <h3 class="text-base font-bold text-white flex items-center gap-2">
+                <i class="fa-solid fa-sliders text-blue-400"></i> Tekoälyn asetukset
+            </h3>
+            <button onclick="toggleSettingsModal()" class="text-slate-400 hover:text-white p-1">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <div class="space-y-4 text-xs text-slate-300">
+            <div>
+                <label class="block font-bold text-slate-200 mb-1">Simulaatioita siirtoa kohti</label>
+                <input type="range" id="mcts-sims-range" min="100" max="3000" step="100" value="800" oninput="updateSettings(this.value)" class="w-full accent-blue-500">
+                <div class="flex justify-between text-slate-500 mt-1">
+                    <span>Nopea (100)</span>
+                    <span id="mcts-sims-val" class="font-bold text-blue-400">800</span>
+                    <span>Mestari (3000)</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="flex justify-end pt-2 border-t border-slate-800">
+            <button onclick="toggleSettingsModal()" class="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs shadow-md">
+                Tallenna & Sulje
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- JAVASCRIPT ENGINE -->
+<script>
+    /* ==========================================================================
+       1. CONSTANTS, RULES & RANKING (3,4,5,6,7,8,9,J,Q,K,10,A,2)
+       ========================================================================== */
+    const SUITS = ['♣', '♠', '♦', '♥'];
+    
+    const RANKS = [
+        { name: '3', val: 3, order: 1 },
+        { name: '4', val: 4, order: 2 },
+        { name: '5', val: 5, order: 3 },
+        { name: '6', val: 6, order: 4 },
+        { name: '7', val: 7, order: 5 },
+        { name: '8', val: 8, order: 6 },
+        { name: '9', val: 9, order: 7 },
+        { name: 'J', val: 11, order: 8 },
+        { name: 'Q', val: 12, order: 9 },
+        { name: 'K', val: 13, order: 10 },
+        { name: '10', val: 10, order: 11, isSpecial: true },
+        { name: 'A', val: 14, order: 12, isSpecial: true },
+        { name: '2', val: 2, order: 13, isSpecial: true }
+    ];
+
+    function createDeck() {
+        const deck = [];
+        for (let suitIndex = 0; suitIndex < SUITS.length; suitIndex++) {
+            const suit = SUITS[suitIndex];
+            for (let rankObj of RANKS) {
+                deck.push({
+                    suit: suit,
+                    suitOrder: suitIndex,
+                    rank: rankObj.val,
+                    rankOrder: rankObj.order,
+                    name: rankObj.name,
+                    isRed: suit === '♥' || suit === '♦',
+                    id: `${rankObj.name}${suit}`
+                });
+            }
+        }
+        return deck;
+    }
+
+    function shuffle(array) {
+        let currentIndex = array.length, randomIndex;
+        while (currentIndex !== 0) {
+            randomIndex = Math.floor(Math.random() * currentIndex);
+            currentIndex--;
+            [array[currentIndex], array[randomIndex]] = [array[randomIndex], array[currentIndex]];
+        }
+        return array;
+    }
+
+    function isValidMove(cardsToPlay, stack) {
+        if (!cardsToPlay || cardsToPlay.length === 0) return false;
+
+        const rank = cardsToPlay[0].rank;
+        if (!cardsToPlay.every(c => c.rank === rank)) return false;
+
+        if ([2, 10, 14].includes(rank) && cardsToPlay.length > 1) {
+            return false;
+        }
+
+        if (stack.length === 0) {
+            if (rank === 10 || rank === 14) {
+                return cardsToPlay.length === 1;
+            }
+            return (rank >= 3 && rank <= 13) || rank === 2;
+        }
+
+        const topCard = stack[stack.length - 1];
+
+        if (rank === 2) {
+            return topCard.rank === 2 || (topCard.rank >= 3 && topCard.rank <= 13 && topCard.rank !== 10);
+        }
+
+        if (topCard.rank === 2) {
+            return rank === 2;
+        }
+
+        if (rank === 10) {
+            return topCard.rank >= 3 && topCard.rank <= 9;
+        }
+
+        if (rank === 14) {
+            return topCard.rank >= 11 && topCard.rank <= 13;
+        }
+
+        if (rank >= 11 && rank <= 13) {
+            return topCard.rank >= 7 && topCard.rank <= 13 && rank >= topCard.rank;
+        }
+
+        if (rank >= 3 && rank <= 9) {
+            return topCard.rank <= 9 && rank >= topCard.rank;
+        }
+
+        return false;
+    }
+
+    function checkStackClear(stack) {
+        if (stack.length === 0) return false;
+        const top = stack[stack.length - 1];
+        
+        if ((top.rank === 10 || top.rank === 14) && stack.length > 1) return true;
+
+        if (stack.length >= 4) {
+            const last4 = stack.slice(-4);
+            if (last4.every(c => c.rank === last4[0].rank && c.rank !== 2)) return true;
+        }
+        return false;
+    }
+
+    function sortCards(cards) {
+        return cards.sort((a, b) => {
+            if (a.rankOrder !== b.rankOrder) {
+                return a.rankOrder - b.rankOrder;
+            }
+            return a.suitOrder - b.suitOrder;
+        });
+    }
+
+    function getFaceCardGraphic(card) {
+        const suitClass = card.isRed ? 'red-suit' : 'black-suit';
+        let iconSvg = '';
+
+        if (card.name === 'J') {
+            iconSvg = `<i class="fa-solid fa-chess-knight text-3xl opacity-85" aria-hidden="true"></i>`;
+        } else if (card.name === 'Q') {
+            iconSvg = `<i class="fa-solid fa-chess-queen text-3xl opacity-85" aria-hidden="true"></i>`;
+        } else if (card.name === 'K') {
+            iconSvg = `<i class="fa-solid fa-chess-king text-3xl opacity-85" aria-hidden="true"></i>`;
+        } else {
+            iconSvg = `<span class="text-2xl sm:text-3xl ${suitClass}">${card.suit}</span>`;
+        }
+
+        return `<div class="flex items-center justify-center my-auto ${suitClass}">${iconSvg}</div>`;
+    }
+
+    function buildCardInnerHtml(card) {
+        const suitClass = card.isRed ? 'red-suit' : 'black-suit';
+        const graphicHtml = getFaceCardGraphic(card);
+        const rankClass = ['6', '9'].includes(card.name) ? ' underline decoration-2 underline-offset-2' : '';
+
+        return `
+            <div class="text-xs sm:text-sm font-bold ${suitClass} flex justify-between items-center leading-none">
+                <span class="${rankClass}">${card.name}</span>
+                <span class="text-xs sm:text-sm font-bold">${card.suit}</span>
+            </div>
+            ${graphicHtml}
+            <div class="text-xs sm:text-sm font-bold ${suitClass} flex justify-between items-center rotate-180 leading-none">
+                <span class="${rankClass}">${card.name}</span>
+                <span class="text-xs sm:text-sm font-bold">${card.suit}</span>
+            </div>
+        `;
+    }
+
+    let activeAnimations = 0;
+    let animationEpoch = 0;
+    let isAnimating = false;
+    let isRefilling = false;
+
+    function animateCardMovement(fromEl, toEl, cardData, callback) {
+        if (!fromEl || !toEl) {
+            if (callback) callback();
+            return;
+        }
+
+        activeAnimations++;
+        isAnimating = true;
+        const thisEpoch = animationEpoch;
+        const fromRect = fromEl.getBoundingClientRect();
+        const toRect = toEl.getBoundingClientRect();
+
+        if (fromRect.width === 0 || toRect.width === 0) {
+            activeAnimations = Math.max(0, activeAnimations - 1);
+            isAnimating = activeAnimations > 0;
+            if (callback) callback();
+            return;
+        }
+
+        const proxy = document.createElement('div');
+        proxy.className = 'anim-card-proxy card-size rounded-xl flex flex-col justify-between p-2 border border-slate-300';
+        
+        if (cardData) {
+            proxy.classList.add('bg-white');
+            proxy.innerHTML = buildCardInnerHtml(cardData);
+        } else {
+            proxy.className = 'anim-card-proxy card-size bg-gradient-to-br from-indigo-800 to-slate-900 border border-indigo-400/30 rounded-xl shadow-2xl';
+        }
+
+        const cardW = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--card-w')) || 64;
+        const cardH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--card-h')) || 96;
+        const startLeft = fromRect.left + (fromRect.width - cardW) / 2;
+        const startTop = fromRect.top + (fromRect.height - cardH) / 2;
+        const endLeft = toRect.left + (toRect.width - cardW) / 2;
+        const endTop = toRect.top + (toRect.height - cardH) / 2;
+        const dx = endLeft - startLeft;
+        const dy = endTop - startTop;
+        const originalVisibility = fromEl.style.visibility;
+        if (fromEl.classList.contains('card')) fromEl.style.visibility = 'hidden';
+        proxy.style.left = `${startLeft}px`;
+        proxy.style.top = `${startTop}px`;
+        proxy.style.transform = 'translate3d(0, 0, 0)';
+        proxy.style.transition = 'none';
+
+        document.body.appendChild(proxy);
+        proxy.getBoundingClientRect();
+        requestAnimationFrame(() => {
+            proxy.style.transition = 'transform 320ms cubic-bezier(0.25, 1, 0.5, 1), opacity 320ms ease';
+            proxy.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+        });
+
+        setTimeout(() => {
+            if (proxy.parentNode) {
+                proxy.parentNode.removeChild(proxy);
+            }
+            if (fromEl.isConnected && fromEl.classList.contains('card')) fromEl.style.visibility = originalVisibility;
+            if (thisEpoch === animationEpoch) {
+                activeAnimations = Math.max(0, activeAnimations - 1);
+                isAnimating = activeAnimations > 0;
+                if (callback) callback();
+            }
+        }, 330);
+    }
+
+    function updateHandFan(container, count) {
+        if (!container) return;
+        const cardW = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--card-w')) || 64;
+        const available = Math.max(cardW, container.clientWidth - 8);
+        const spacing = count > 1 ? Math.min(cardW, Math.max(2, (available - cardW) / (count - 1))) : cardW;
+        container.style.setProperty('--fan-overlap', `${spacing - cardW}px`);
+    }
+
+    function createHandSlot(container, count) {
+        const slot = document.createElement('div');
+        slot.className = 'card card-size hand-slot';
+        slot.style.visibility = 'hidden';
+        container.appendChild(slot);
+        updateHandFan(container, count);
+        return slot;
+    }
+
+    function animateToHand(fromEl, container, card, isFaceUp, callback) {
+        const slot = createHandSlot(container, container.querySelectorAll('.card').length + 1);
+        const finish = () => { slot.remove(); updateHandFan(container, container.querySelectorAll('.card').length); if (callback) callback(); };
+        animateCardMovement(fromEl, slot, isFaceUp ? card : null, finish);
+    }
+
+    function animateStackPickup(container, handContainer, cards, isFaceUp, callback) {
+        const sources = [...container.querySelectorAll('.card')];
+        if (!sources.length || !cards.length) { if (callback) callback(); return; }
+        const movingCards = cards.slice(-sources.length);
+        const startingCount = handContainer.querySelectorAll('.card').length;
+        const slots = movingCards.map((_, index) => createHandSlot(handContainer, startingCount + index + 1));
+        let remaining = sources.length;
+        sources.forEach((source, index) => animateCardMovement(source, slots[index], isFaceUp ? movingCards[index] : null, () => {
+            remaining--;
+            if (remaining === 0) {
+                slots.forEach(slot => slot.remove());
+                updateHandFan(handContainer, handContainer.querySelectorAll('.card').length);
+                if (callback) callback();
+            }
+        }));
+    }
+
+    function animateCardGroup(fromEls, toEl, cards, callback) {
+        const sources = [...fromEls];
+        if (!sources.length) { if (callback) callback(); return; }
+        let remaining = sources.length;
+        sources.forEach((source, i) => animateCardMovement(source, toEl, cards[i], () => {
+            remaining--;
+            if (remaining === 0 && callback) callback();
+        }));
+    }
+
+    /* ==========================================================================
+       2. MONTE CARLO ROLLOUT AI ENGINE & HEURISTICS
+       ========================================================================== */
+    class PaskahousuAIEngine {
+        constructor(simulations = 800) {
+            this.simulations = simulations;
+        }
+
+        getBestMove(gameState) {
+            const deckCount = Number.isInteger(gameState.deckCount) && gameState.deckCount >= 0 ? gameState.deckCount : 0;
+            const legalMoves = this.getLegalMoves(gameState.botHand, gameState.stack, deckCount);
+            if (legalMoves.length === 0) return { move: { type: 'TAKE_STACK', cards: [] }, winRate: 50, simulationsRun: 0 };
+            const samplesPerMove = Math.max(12, Math.ceil(this.simulations / legalMoves.length));
+            const moveScores = new Array(legalMoves.length).fill(0);
+            const priorUnknownPool = this.determinize(gameState).unknownPool;
+            for (let i = 0; i < samplesPerMove; i++) {
+                const belief = this.determinize(gameState);
+                for (let m = 0; m < legalMoves.length; m++) {
+                    moveScores[m] += this.simulateRollout(belief, legalMoves[m]);
+                }
+            }
+            const adjustedScores = moveScores.map((score, i) => score / samplesPerMove + this.movePrior(legalMoves[i], gameState, priorUnknownPool));
+            const drawIdx = legalMoves.findIndex(move => move.type === 'DRAW_FROM_DECK');
+            const hasLowAlternative = legalMoves.some(move => move.type === 'PLAY' && move.cards[0].rank >= 3 && move.cards[0].rank <= 9);
+            const bestIdx = gameState.stack.length === 0 && drawIdx >= 0 && !hasLowAlternative
+                ? drawIdx
+                : adjustedScores.reduce((best, score, i) => score > adjustedScores[best] ? i : best, 0);
+            return { move: legalMoves[bestIdx], winRate: Math.max(1, Math.min(99, Math.round(moveScores[bestIdx] / samplesPerMove * 100))), simulationsRun: samplesPerMove * legalMoves.length };
+        }
+
+        getLegalMoves(hand, stack, deckCount = 0) {
+            const moves = [];
+            const sortedHand = [...hand].sort((a, b) => a.rankOrder - b.rankOrder || a.suitOrder - b.suitOrder);
+            const rankGroups = new Map();
+            for (const card of sortedHand) {
+                if (!rankGroups.has(card.rank)) rankGroups.set(card.rank, []);
+                rankGroups.get(card.rank).push(card);
+            }
+            for (const cardsOfRank of rankGroups.values()) {
+                const maxCount = [2, 10, 14].includes(cardsOfRank[0].rank) ? 1 : cardsOfRank.length;
+                for (let count = 1; count <= maxCount; count++) {
+                    const combo = cardsOfRank.slice(0, count);
+                    if (isValidMove(combo, stack)) moves.push({ type: 'PLAY', cards: combo });
+                }
+            }
+            if (hand.length === 5 && deckCount > 0) moves.push({ type: 'DRAW_FROM_DECK', cards: [] });
+            if (stack.length > 0) moves.push({ type: 'TAKE_STACK', cards: [] });
+            return moves;
+        }
+
+        determinize(realState) {
+            const knownIds = new Set([
+                ...realState.botHand.map(c => c.id),
+                ...realState.stack.map(c => c.id),
+                ...(realState.discardPile || []).map(c => c.id),
+                ...(realState.knownOppCards || []).map(c => c.id)
+            ]);
+            const unknownPool = createDeck().filter(c => !knownIds.has(c.id));
+            shuffle(unknownPool);
+            const oppHandCount = Number.isInteger(realState.oppHandCount) && realState.oppHandCount >= 0 ? realState.oppHandCount : 5;
+            const knownOppCards = realState.knownOppCards || [];
+            const oppUnknownCount = Math.max(0, Math.min(unknownPool.length, oppHandCount - knownOppCards.length));
+            const simulatedOppHand = [...knownOppCards, ...unknownPool.slice(0, oppUnknownCount)];
+            const deckPool = unknownPool.slice(oppUnknownCount);
+            const wantedDeckCount = Number.isInteger(realState.deckCount) && realState.deckCount >= 0 ? realState.deckCount : 0;
+            const simulatedDeck = deckPool.slice(0, Math.min(wantedDeckCount, deckPool.length));
+            return {
+                botHand: [...realState.botHand],
+                oppHand: simulatedOppHand,
+                stack: [...realState.stack],
+                deck: simulatedDeck,
+                unknownPool: [...unknownPool],
+                oppUnknownCount,
+                discardPile: [...(realState.discardPile || [])],
+                turn: 'BOT'
+            };
+        }
+
+        simulateRollout(state, initialMove) {
+            let simBotHand = [...state.botHand];
+            let simOppHand = [...state.oppHand];
+            let simStack = [...state.stack];
+            let simDeck = [...state.deck];
+            let currentTurn = 'BOT';
+            const maxTurns = 32;
+            const drawToFive = hand => { while (hand.length < 5 && simDeck.length) hand.push(simDeck.pop()); };
+            const applyMove = (isBot, move) => {
+                const hand = isBot ? simBotHand : simOppHand;
+                const other = isBot ? simOppHand : simBotHand;
+                if (move.type === 'TAKE_STACK') { hand.push(...simStack); simStack = []; return isBot ? 'OPP' : 'BOT'; }
+                if (move.type === 'DRAW_FROM_DECK') {
+                    const drawn = simDeck.pop();
+                    if (!drawn) return isBot ? 'OPP' : 'BOT';
+                    if (!isValidMove([drawn], simStack)) { hand.push(drawn, ...simStack); simStack = []; return isBot ? 'OPP' : 'BOT'; }
+                    hand.push(drawn);
+                    move = { type: 'PLAY', cards: [drawn] };
+                }
+                const wasEmpty = simStack.length === 0;
+                hand.splice(0, hand.length, ...hand.filter(c => !move.cards.some(mc => mc.id === c.id)));
+                simStack.push(...move.cards);
+                const top = simStack[simStack.length - 1];
+                let nextTurn = isBot ? 'OPP' : 'BOT';
+                if (wasEmpty && (top.rank === 10 || top.rank === 14)) { other.push(...simStack); simStack = []; nextTurn = isBot ? 'BOT' : 'OPP'; }
+                else if (checkStackClear(simStack)) { simStack = []; nextTurn = isBot ? 'BOT' : 'OPP'; }
+                if (simStack.length === 0 && nextTurn === (isBot ? 'BOT' : 'OPP')) drawToFive(hand);
+                else drawToFive(hand);
+                return nextTurn;
+            };
+            currentTurn = applyMove(true, initialMove);
+            for (let step = 0; step < maxTurns; step++) {
+                if (simBotHand.length === 0 && simDeck.length === 0) return 1;
+                if (simOppHand.length === 0 && simDeck.length === 0) return 0;
+                const isBot = currentTurn === 'BOT';
+                const hand = isBot ? simBotHand : simOppHand;
+                const moves = this.getLegalMoves(hand, simStack, simDeck.length);
+                const hiddenPool = [...(isBot ? simOppHand : simBotHand), ...simDeck];
+                const chosen = this.choosePolicyMove(hand, simStack, simDeck, moves, hiddenPool);
+                currentTurn = applyMove(isBot, chosen);
+            }
+            const botThreats = [...simOppHand, ...simDeck];
+            const oppThreats = [...simBotHand, ...simDeck];
+            return 1 / (1 + Math.exp(-(this.handStrength(simOppHand, simDeck.length, oppThreats) - this.handStrength(simBotHand, simDeck.length, botThreats)) * 0.25));
+        }
+
+        choosePolicyMove(hand, stack, deck, moves, unknownPool = []) {
+            if (!moves.length) return { type: 'TAKE_STACK', cards: [] };
+            const draw = moves.find(m => m.type === 'DRAW_FROM_DECK');
+            const playMoves = moves.filter(m => m.type === 'PLAY');
+            const specials = hand.filter(c => [2, 10, 14].includes(c.rank)).length;
+            const hasNormal = playMoves.some(m => m.cards[0].rank >= 3 && m.cards[0].rank <= 9);
+            if (draw && deck.length) {
+                const hits = unknownPool.filter(c => isValidMove([c], stack)).length;
+                const hitRate = unknownPool.length ? hits / unknownPool.length : 0;
+                if (stack.length === 0) return draw;
+                if (!playMoves.length && (stack.length === 0 || hitRate > (stack.length > 3 ? 0.15 : 0.3))) return draw;
+                if ((!hasNormal && specials >= 2 && hitRate > (stack.length > 3 ? 0.2 : 0.35)) || (stack.length === 0 && !hasNormal && hitRate > 0.7)) return draw;
+            }
+            if (!playMoves.length) return moves.find(m => m.type === 'TAKE_STACK') || draw || moves[0];
+            return [...playMoves].sort((a, b) => this.moveCost(a, hand, stack, deck.length) - this.moveCost(b, hand, stack, deck.length))[0];
+        }
+
+        moveCost(move, hand, stack, deckCount) {
+            const card = move.cards[0];
+            let cost = card.rankOrder;
+            if (card.rank === 2) cost += deckCount > 5 ? 24 : 4;
+            else if (card.rank === 10 || card.rank === 14) cost += deckCount > 5 && stack.length < 3 ? 12 : 2;
+            if (move.cards.length > 1) cost -= (move.cards.length - 1) * 2.5;
+            const remainingSame = hand.filter(c => c.rank === card.rank).length - move.cards.length;
+            if (remainingSame > 0) cost += 2;
+            if (checkStackClear([...stack, ...move.cards])) cost -= 8;
+            return cost;
+        }
+
+        movePrior(move, gameState, unknownPool) {
+            const hand = gameState.botHand;
+            const deckCount = Number.isInteger(gameState.deckCount) ? gameState.deckCount : 0;
+            const stack = gameState.stack;
+            const legalPlays = this.getLegalMoves(hand, stack, 0).filter(m => m.type === 'PLAY');
+            const hasNormalAlternative = legalPlays.some(m => m.cards[0].rank >= 3 && m.cards[0].rank <= 9);
+            const specials = hand.filter(c => [2, 10, 14].includes(c.rank)).length;
+            if (move.type === 'DRAW_FROM_DECK') {
+                const hitRate = unknownPool.length ? unknownPool.filter(c => isValidMove([c], stack)).length / unknownPool.length : 0;
+                if (stack.length === 0) return 0.12;
+                if (!hasNormalAlternative && specials >= 2 && hitRate > 0.2) return 0.08 + hitRate * 0.08;
+                if (!legalPlays.length && hitRate > 0.15) return 0.05 + hitRate * 0.1;
+                return 0;
+            }
+            if (move.type !== 'PLAY' || !move.cards.length) return 0;
+            const rank = move.cards[0].rank;
+            const bestPlayCost = Math.min(...legalPlays.map(play => this.moveCost(play, hand, stack, deckCount)));
+            const costDifference = Math.max(0, this.moveCost(move, hand, stack, deckCount) - bestPlayCost);
+            let prior = -Math.min(0.08, costDifference * 0.01);
+            if (rank === 2 && hasNormalAlternative && deckCount > 5 && stack.length <= 2) prior -= 0.22;
+            if ((rank === 10 || rank === 14) && hasNormalAlternative && deckCount > 5 && stack.length <= 2) prior -= 0.12;
+            return prior;
+        }
+
+        handStrength(hand, deckCount, unknownPool = []) {
+            let strength = hand.length * 4;
+            const groups = new Map();
+            const endgameFactor = deckCount === 0 ? 1.4 : 1;
+            for (const c of hand) {
+                if (!groups.has(c.rank)) groups.set(c.rank, 0);
+                groups.set(c.rank, groups.get(c.rank) + 1);
+                if (c.rank === 2) strength += deckCount > 5 ? 1.8 : -1;
+                else if (c.rank === 10 || c.rank === 14) strength += deckCount > 5 ? 1.1 : -0.5;
+                else strength += Math.max(0, c.rankOrder - 6) * 0.12 * endgameFactor;
+                const threats = unknownPool.filter(unknown => isValidMove([unknown], [c])).length;
+                strength += unknownPool.length ? (threats / unknownPool.length) * (deckCount === 0 ? 1.2 : 0.7) : 0;
+            }
+            for (const count of groups.values()) if (count > 1) strength -= Math.min(2, count - 1) * 0.7;
+            return strength;
+        }
+    }
+
+    /* ==========================================================================
+       3. APPLICATION STATE & INITIALIZATION
+       ========================================================================== */
+    const aiEngine = new PaskahousuAIEngine(800);
+
+    let digitalState = {
+        deck: [],
+        playerHand: [],
+        botHand: [],
+        stack: [],
+        discardPile: [],
+        selectedCardIds: [],
+        currentTurn: 'PLAYER',
+        knownOppCards: [],
+        gameOver: false
+    };
+
+    let liveState = {
+        botHand: [],
+        stack: [],
+        oppHandCount: 5,
+        deckCount: 42,
+        discardPile: [],
+        knownOppCards: [],
+        pendingDraw: false,
+        targetPicker: null
+    };
+
+    let physBotState = {
+        botHand: [],
+        stack: [],
+        oppHandCount: 5,
+        deckCount: 42,
+        discardPile: [],
+        knownOppCards: [],
+        pendingDraw: false
+    };
+
+    let continuationTimer;
+    let aiEvaluationGeneration = 0;
+
+    window.onload = function() {
+        resetDigitalGame();
+        renderLiveAssistant();
+        renderPhysicalBotMode();
+        window.addEventListener('resize', () => {
+            updateHandFan(document.getElementById('player-hand-display'), digitalState.playerHand.length);
+            updateHandFan(document.getElementById('bot-hand-display'), digitalState.botHand.length);
+        });
+    };
+
+    function switchMode(mode) {
+        const digView = document.getElementById('digital-game-view');
+        const liveView = document.getElementById('live-assistant-view');
+        const physView = document.getElementById('physical-bot-view');
+
+        const digBtn = document.getElementById('mode-digital-btn');
+        const liveBtn = document.getElementById('mode-live-btn');
+        const physBtn = document.getElementById('mode-physical-bot-btn');
+
+        digView.classList.add('hidden');
+        liveView.classList.add('hidden');
+        physView.classList.add('hidden');
+
+        digBtn.className = "px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-400 hover:text-white transition-all duration-200";
+        liveBtn.className = "px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-400 hover:text-white transition-all duration-200";
+        physBtn.className = "px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-400 hover:text-white transition-all duration-200";
+
+        if (mode === 'digital') {
+            digView.classList.remove('hidden');
+            renderDigitalBoard();
+            digBtn.className = "px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all duration-200 bg-blue-600 text-white shadow";
+        } else if (mode === 'live') {
+            liveView.classList.remove('hidden');
+            liveBtn.className = "px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all duration-200 bg-blue-600 text-white shadow";
+            updateLiveEngine();
+        } else if (mode === 'physical-bot') {
+            physView.classList.remove('hidden');
+            physBtn.className = "px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all duration-200 bg-blue-600 text-white shadow";
+            updatePhysBotEngine();
+        }
+    }
+
+    /* ==========================================================================
+       4. DIGITAL GAME LOGIC
+       ========================================================================== */
+    function determineOpeningPlayer(playerHand, botHand) {
+        const byRank = (a, b) => a.rankOrder - b.rankOrder;
+        const playerOpening = [...playerHand].sort(byRank);
+        const botOpening = [...botHand].sort(byRank);
+        const sharedLength = Math.min(playerOpening.length, botOpening.length);
+
+        for (let i = 0; i < sharedLength; i++) {
+            if (playerOpening[i].rankOrder < botOpening[i].rankOrder) return 'PLAYER';
+            if (botOpening[i].rankOrder < playerOpening[i].rankOrder) return 'BOT';
+        }
+
+        if (playerOpening.length !== botOpening.length) {
+            return playerOpening.length < botOpening.length ? 'PLAYER' : 'BOT';
+        }
+        return Math.random() < 0.5 ? 'PLAYER' : 'BOT';
+    }
+
+    function resetDigitalGame() {
+        const fullDeck = shuffle(createDeck());
+        
+        digitalState.playerHand = sortCards(fullDeck.splice(0, 5));
+        digitalState.botHand = sortCards(fullDeck.splice(0, 5));
+        digitalState.deck = fullDeck;
+        digitalState.stack = [];
+        digitalState.discardPile = [];
+        digitalState.selectedCardIds = [];
+        digitalState.currentTurn = determineOpeningPlayer(digitalState.playerHand, digitalState.botHand);
+        digitalState.knownOppCards = [];
+        digitalState.gameOver = false;
+        
+        animationEpoch++;
+        activeAnimations = 0;
+        isAnimating = false;
+        document.querySelectorAll('.anim-card-proxy').forEach(proxy => proxy.remove());
+        isRefilling = false;
+
+        clearTimeout(continuationTimer);
+        const promptEl = document.getElementById('continuation-prompt');
+        promptEl.classList.add('hidden');
+        promptEl.classList.remove('flex');
+
+        logMessage(digitalState.currentTurn === 'PLAYER'
+            ? "Uusi peli alkanut! Alkukäsien vertailun perusteella sinä aloitat."
+            : "Uusi peli alkanut! Alkukäsien vertailun perusteella botti aloittaa.");
+        renderDigitalBoard();
+        triggerAIEvaluation();
+        if (digitalState.currentTurn === 'BOT') setTimeout(executeBotTurn, 400);
+    }
+
+    function sortPlayerHand() {
+        if (digitalState.currentTurn !== 'PLAYER' || isAnimating || isRefilling || digitalState.gameOver) return;
+        digitalState.playerHand = sortCards(digitalState.playerHand);
+        renderDigitalBoard();
+        logMessage("Järjestit korttisi järjestykseen.");
+    }
+
+    function checkWinConditions() {
+        if (digitalState.gameOver) return true;
+
+        if (digitalState.playerHand.length === 0 && digitalState.deck.length === 0) {
+            digitalState.gameOver = true;
+            logMessage("🎉 VOITIT PELIN! Botti joutui paskahousuksi!", "text-emerald-400 font-bold text-base");
+            showToast("Onnittelut! Voitit pelin!");
+            return true;
+        }
+        
+        if (digitalState.botHand.length === 0 && digitalState.deck.length === 0) {
+            digitalState.gameOver = true;
+            logMessage("💀 BOTTI VOITTI PELIN!", "text-rose-400 font-bold text-base");
+            showToast("Botti voitti pelin!");
+            return true;
+        }
+
+        return false;
+    }
+
+    function renderDigitalBoard() {
+        const deckContainer = document.getElementById('deck-container');
+        if (digitalState.deck.length === 0) {
+            deckContainer.classList.remove('opacity-0', 'pointer-events-none');
+            document.getElementById('deck-element').innerHTML = `<span class="text-xs text-slate-400 text-center p-2">Pakka tyhjä</span>`;
+            document.getElementById('deck-element').classList.add('opacity-50', 'border-dashed');
+        } else {
+            deckContainer.classList.remove('opacity-0', 'pointer-events-none');
+            document.getElementById('deck-element').innerHTML = `<i class="fa-solid fa-layer-group text-2xl text-indigo-300"></i><span id="deck-count" class="text-xs font-bold text-slate-200 mt-2 font-mono">${digitalState.deck.length} korttia</span><span class="text-[10px] text-indigo-300/70 text-center px-1 mt-1">Nosta</span>`;
+            document.getElementById('deck-element').classList.remove('opacity-50', 'border-dashed');
+        }
+
+        const turnBannerBox = document.getElementById('turn-banner-box');
+        if (digitalState.currentTurn === 'PLAYER') {
+            turnBannerBox.className = "px-6 py-1.5 rounded-full font-black text-xs sm:text-sm tracking-wider uppercase shadow-lg transition-colors duration-300 bg-emerald-600 text-white border border-emerald-400/50";
+            turnBannerBox.innerHTML = `<i class="fa-solid fa-user mr-1.5"></i> Sinun vuorosi`;
+        } else {
+            turnBannerBox.className = "px-6 py-1.5 rounded-full font-black text-xs sm:text-sm tracking-wider uppercase shadow-lg transition-colors duration-300 bg-blue-600 text-white border border-blue-400/50";
+            turnBannerBox.innerHTML = `<i class="fa-solid fa-robot mr-1.5"></i> Botin vuoro`;
+        }
+
+        const pHandEl = document.getElementById('player-hand-display');
+        pHandEl.innerHTML = '';
+        digitalState.playerHand.forEach(card => {
+            const isSelected = digitalState.selectedCardIds.includes(card.id);
+            const cardDiv = document.createElement('div');
+            cardDiv.id = `player-card-${card.id}`;
+            cardDiv.className = `card card-size bg-white rounded-xl flex flex-col justify-between p-2 cursor-pointer border ${isSelected ? 'selected' : 'border-slate-300'}`;
+            cardDiv.onclick = () => toggleSelectCard(card.id);
+            cardDiv.innerHTML = buildCardInnerHtml(card);
+            pHandEl.appendChild(cardDiv);
+        });
+        updateHandFan(pHandEl, digitalState.playerHand.length);
+        document.getElementById('player-card-count').innerText = digitalState.playerHand.length;
+
+        const bHandEl = document.getElementById('bot-hand-display');
+        bHandEl.innerHTML = '';
+        digitalState.botHand.forEach((c, idx) => {
+            const backDiv = document.createElement('div');
+            backDiv.id = `bot-card-${idx}`;
+            backDiv.className = "card card-size bg-gradient-to-br from-indigo-800 to-slate-900 border border-indigo-400/30 rounded-xl shadow-md";
+            bHandEl.appendChild(backDiv);
+        });
+        updateHandFan(bHandEl, digitalState.botHand.length);
+        document.getElementById('bot-card-count').innerText = `(${digitalState.botHand.length} korttia)`;
+
+        const stackEl = document.getElementById('play-stack-cards');
+        stackEl.innerHTML = '';
+        if (digitalState.stack.length > 0) {
+            const underCards = digitalState.stack.slice(-4, -1);
+            underCards.forEach((card, index) => {
+                const under = document.createElement('div');
+                under.className = 'card card-size bg-white rounded-xl flex flex-col justify-between p-2 border border-slate-300 shadow-lg absolute';
+                under.style.transform = `translate(${(index - underCards.length / 2) * 3}px, ${(underCards.length - index) * 2}px) rotate(${(index - underCards.length / 2) * 2}deg)`;
+                under.innerHTML = buildCardInnerHtml(card);
+                stackEl.appendChild(under);
+            });
+            const topCard = digitalState.stack[digitalState.stack.length - 1];
+            const cardDiv = document.createElement('div');
+            cardDiv.id = 'top-stack-card';
+            cardDiv.className = "card card-size bg-white rounded-xl flex flex-col justify-between p-2 border border-slate-300 shadow-xl";
+            cardDiv.innerHTML = buildCardInnerHtml(topCard);
+            stackEl.appendChild(cardDiv);
+        } else {
+            stackEl.innerHTML = `<div class="text-xs text-slate-500 font-medium text-center p-2">Pino on tyhjä</div>`;
+        }
+
+        const discardEl = document.getElementById('discard-stack-cards');
+        discardEl.innerHTML = '';
+        if (digitalState.discardPile.length > 0) {
+            const visibleCount = Math.min(6, digitalState.discardPile.length);
+            for (let i = 0; i < visibleCount; i++) {
+                const cardDiv = document.createElement('div');
+                cardDiv.className = `absolute card-size bg-gradient-to-br from-slate-800 to-slate-900 border border-slate-700/80 rounded-xl shadow-lg discard-card-${i}`;
+                discardEl.appendChild(cardDiv);
+            }
+        } else {
+            discardEl.innerHTML = `<div class="text-xs text-slate-600 font-medium text-center p-2">Tyhjä kaatopakka</div>`;
+        }
+
+        const deckCountEl = document.getElementById('deck-count');
+        if (deckCountEl) deckCountEl.innerText = `${digitalState.deck.length} korttia`;
+        document.getElementById('stack-count').innerText = `(${digitalState.stack.length})`;
+        document.getElementById('discard-count').innerText = `(${digitalState.discardPile.length})`;
+
+        const isPlayerTurn = digitalState.currentTurn === 'PLAYER' && !isAnimating && !isRefilling && !digitalState.gameOver;
+        document.getElementById('play-cards-btn').disabled = !isPlayerTurn || digitalState.selectedCardIds.length === 0;
+        document.getElementById('take-stack-btn').disabled = !isPlayerTurn || digitalState.stack.length === 0;
+        document.getElementById('chance-btn').disabled = !isPlayerTurn || digitalState.deck.length === 0 || digitalState.playerHand.length !== 5;
+        const canTryDeck = isPlayerTurn && digitalState.deck.length > 0 && digitalState.playerHand.length === 5;
+        document.getElementById('deck-element').classList.toggle('cursor-pointer', canTryDeck);
+        document.getElementById('deck-element').setAttribute('aria-disabled', String(!canTryDeck));
+    }
+
+    function toggleSelectCard(cardId) {
+        if (digitalState.currentTurn !== 'PLAYER' || isAnimating || isRefilling || digitalState.gameOver) return;
+        
+        const cardToSelect = digitalState.playerHand.find(c => c.id === cardId);
+        if (!cardToSelect) return;
+
+        if ([2, 10, 14].includes(cardToSelect.rank)) {
+            digitalState.selectedCardIds = [cardId];
+            renderDigitalBoard();
+            return;
+        }
+
+        const idx = digitalState.selectedCardIds.indexOf(cardId);
+        if (idx > -1) {
+            digitalState.selectedCardIds.splice(idx, 1);
+        } else {
+            if (digitalState.selectedCardIds.length > 0) {
+                const firstCard = digitalState.playerHand.find(c => c.id === digitalState.selectedCardIds[0]);
+                if (firstCard.rank !== cardToSelect.rank) {
+                    digitalState.selectedCardIds = [cardId];
+                } else {
+                    digitalState.selectedCardIds.push(cardId);
+                }
+            } else {
+                digitalState.selectedCardIds.push(cardId);
+            }
+        }
+        renderDigitalBoard();
+    }
+
+    /* Uusi Jatkolyönti Nostopakasta Logiikka */
+    function handlePlayerRefill(playedRank, callback) {
+        if (digitalState.playerHand.length >= 5 || digitalState.deck.length === 0) {
+            if (callback) callback();
+            return;
+        }
+
+        const drawnCard = digitalState.deck.pop();
+        
+        if (playedRank !== null && drawnCard.rank === playedRank && isValidMove([drawnCard], digitalState.stack)) {
+            showContinuationPrompt(drawnCard, playedRank, callback, false);
+        } else {
+            const fromEl = document.getElementById('deck-element');
+            const toEl = document.getElementById('player-hand-display');
+            animateToHand(fromEl, toEl, drawnCard, true, () => {
+                digitalState.playerHand.push(drawnCard);
+                sortCards(digitalState.playerHand);
+                renderDigitalBoard();
+                handlePlayerRefill(playedRank, callback);
+            });
+        }
+    }
+
+    function handleBotRefill(playedRank, callback) {
+        if (digitalState.botHand.length >= 5 || digitalState.deck.length === 0) {
+            if (callback) callback();
+            return;
+        }
+
+        const drawnCard = digitalState.deck.pop();
+        
+        if (playedRank !== null && drawnCard.rank === playedRank && isValidMove([drawnCard], digitalState.stack)) {
+            showContinuationPrompt(drawnCard, playedRank, callback, true);
+        } else {
+            const fromEl = document.getElementById('deck-element');
+            const toEl = document.getElementById('bot-hand-display');
+            animateToHand(fromEl, toEl, drawnCard, false, () => {
+                digitalState.botHand.push(drawnCard);
+                sortCards(digitalState.botHand);
+                renderDigitalBoard();
+                handleBotRefill(playedRank, callback);
+            });
+        }
+    }
+
+    function shouldBotContinue(card, playedRank) {
+        const simulatedStack = [...digitalState.stack, card];
+        if (checkStackClear(simulatedStack)) return true;
+        if (digitalState.deck.length === 0 && digitalState.botHand.length <= 1) return true;
+        if (card.rank === 2 || card.rank === 10 || card.rank === 14) {
+            const onlyTwos = digitalState.botHand.length > 0 && digitalState.botHand.every(c => c.rank === 2);
+            if (card.rank === 2 && onlyTwos) return true;
+            const hasNormalAlternative = digitalState.botHand.some(c => c.rank >= 3 && c.rank <= 9);
+            if (hasNormalAlternative && digitalState.deck.length > 5 && digitalState.stack.length < 4) return false;
+            if (card.rank === 2 && digitalState.deck.length > 0 && digitalState.stack.length <= 2) return false;
+        }
+        return card.rank === playedRank;
+    }
+
+    function animateStackToDiscard(callback) {
+        const cards = [...digitalState.stack];
+        if (!cards.length) { if (callback) callback(); return; }
+        renderDigitalBoard();
+        const fromEl = document.getElementById('top-stack-card') || document.getElementById('play-stack-element');
+        const toEl = document.getElementById('discard-stack-element');
+        animateCardMovement(fromEl, toEl, cards[cards.length - 1], () => {
+            digitalState.discardPile.push(...cards);
+            digitalState.stack = [];
+            renderDigitalBoard();
+            if (callback) callback();
+        });
+    }
+
+    function showContinuationPrompt(card, playedRank, callback, isBot = false) {
+        if (isBot) {
+            const shouldPlay = shouldBotContinue(card, playedRank);
+            if (shouldPlay) {
+                logMessage("🤖 Botti päätti jatkaa samanarvoisella kortilla.", "text-indigo-300");
+                playContinuationCard(card, 'BOT', playedRank, callback);
+            } else {
+                const fromEl = document.getElementById('deck-element');
+                const toEl = document.getElementById('bot-hand-display');
+                animateToHand(fromEl, toEl, card, false, () => {
+                    digitalState.botHand.push(card);
+                    sortCards(digitalState.botHand);
+                    renderDigitalBoard();
+                    handleBotRefill(playedRank, callback);
+                });
+            }
+            return;
+        }
+
+        const promptEl = document.getElementById('continuation-prompt');
+        const cardContainer = document.getElementById('continuation-card');
+        const timerBar = document.getElementById('continuation-timer-bar');
+        const playBtn = document.getElementById('continuation-play-btn');
+        const skipBtn = document.getElementById('continuation-skip-btn');
+
+        cardContainer.innerHTML = '';
+        const cardDiv = document.createElement('div');
+        cardDiv.className = "card card-size bg-white rounded-xl flex flex-col justify-between p-2 shadow-2xl border-2 border-emerald-400";
+        cardDiv.innerHTML = buildCardInnerHtml(card);
+        
+        const play = () => {
+            if (choiceMade) return;
+            choiceMade = true;
+            disableChoices();
+            clearTimeout(continuationTimer);
+            playContinuationCard(card, 'PLAYER', playedRank, callback);
+        };
+        cardDiv.onclick = play;
+        playBtn.onclick = play;
+        
+        cardContainer.appendChild(cardDiv);
+        promptEl.classList.remove('hidden');
+        promptEl.classList.add('flex');
+
+        const totalTime = 3500;
+        let choiceMade = false;
+        playBtn.disabled = false;
+        skipBtn.disabled = false;
+        const disableChoices = () => {
+            playBtn.disabled = true;
+            skipBtn.disabled = true;
+        };
+        timerBar.style.width = '100%';
+        timerBar.style.transition = 'none';
+        requestAnimationFrame(() => { timerBar.style.transition = 'width 3.5s linear'; timerBar.style.width = '0%'; });
+
+        skipBtn.onclick = () => {
+            if (choiceMade) return;
+            choiceMade = true;
+            disableChoices();
+            clearTimeout(continuationTimer);
+            keepContinuationCard(card, 'PLAYER', playedRank, callback);
+        };
+
+        continuationTimer = setTimeout(() => {
+            if (choiceMade) return;
+            choiceMade = true;
+            disableChoices();
+            keepContinuationCard(card, 'PLAYER', playedRank, callback);
+        }, totalTime);
+    }
+
+    function playContinuationCard(card, turn, playedRank, callback) {
+        const fromEl = turn === 'PLAYER' ? document.querySelector('#continuation-card .card') : document.getElementById('deck-element');
+        const targetStackEl = document.getElementById('play-stack-element');
+
+        animateCardMovement(fromEl, targetStackEl, card, () => {
+            document.getElementById('continuation-prompt').classList.add('hidden');
+            document.getElementById('continuation-prompt').classList.remove('flex');
+            digitalState.stack.push(card);
+            if (turn === 'PLAYER') digitalState.knownOppCards = digitalState.knownOppCards.filter(c => c.id !== card.id);
+            renderDigitalBoard();
+            
+            if (turn === 'PLAYER') {
+                logMessage(`Jatkolyönti: pelasit nostamasi ${card.name}${card.suit}!`, "text-emerald-400 font-bold");
+            }
+
+            if (checkStackClear(digitalState.stack)) {
+                if (turn === 'PLAYER') {
+                    logMessage("💥 Pino kaatui jatkolyönnillä! Saat uuden vuoron.", "text-amber-400 font-bold");
+                } else {
+                    logMessage("💥 Botti kaatoi pinon jatkolyönnillä!", "text-amber-400 font-bold");
+                }
+                isRefilling = true;
+                animateStackToDiscard(() => {
+                    if (turn === 'PLAYER') {
+                        handlePlayerRefill(null, () => {
+                            isRefilling = false;
+                            digitalState.currentTurn = 'PLAYER';
+                            if (!checkWinConditions()) { renderDigitalBoard(); triggerAIEvaluation(); }
+                        });
+                    } else {
+                        handleBotRefill(null, () => {
+                            isRefilling = false;
+                            digitalState.currentTurn = 'BOT';
+                            if (!checkWinConditions()) { renderDigitalBoard(); executeBotTurn(); }
+                        });
+                    }
+                });
+            } else {
+                if (turn === 'PLAYER') {
+                    handlePlayerRefill(playedRank, callback);
+                } else {
+                    handleBotRefill(playedRank, callback);
+                }
+            }
+        });
+    }
+
+    function keepContinuationCard(card, turn, playedRank, callback) {
+        if (turn === 'PLAYER') {
+            logMessage(`Pidit nostamasi kortin (${card.name}${card.suit}).`);
+            const fromEl = document.querySelector('#continuation-card .card');
+            const toEl = document.getElementById('player-hand-display');
+            animateToHand(fromEl, toEl, card, true, () => {
+                const promptEl = document.getElementById('continuation-prompt');
+                promptEl.classList.add('hidden');
+                promptEl.classList.remove('flex');
+                digitalState.playerHand.push(card);
+                sortCards(digitalState.playerHand);
+                renderDigitalBoard();
+                handlePlayerRefill(playedRank, callback);
+            });
+        }
+    }
+
+    function playSelectedCards() {
+        if (digitalState.currentTurn !== 'PLAYER' || isAnimating || isRefilling || digitalState.selectedCardIds.length === 0 || digitalState.gameOver) return;
+        const cardsToPlay = digitalState.playerHand.filter(c => digitalState.selectedCardIds.includes(c.id));
+
+        if (!isValidMove(cardsToPlay, digitalState.stack)) {
+            logMessage("⚠️ Virheellinen siirto! Kortti ei käy pinoon.", "text-rose-400");
+            return;
+        }
+
+        const isTableEmpty = digitalState.stack.length === 0;
+        const sourceCardEls = cardsToPlay.map(card => document.getElementById(`player-card-${card.id}`)).filter(Boolean);
+        const targetStackEl = document.getElementById('play-stack-element');
+
+        animateCardGroup(sourceCardEls, targetStackEl, cardsToPlay, () => {
+            digitalState.playerHand = digitalState.playerHand.filter(c => !digitalState.selectedCardIds.includes(c.id));
+            digitalState.stack.push(...cardsToPlay);
+            digitalState.knownOppCards = digitalState.knownOppCards.filter(c => !cardsToPlay.some(played => played.id === c.id));
+            digitalState.selectedCardIds = [];
+
+            logMessage(`Sinä pelasit: ${cardsToPlay.map(c => c.name + c.suit).join(', ')}`);
+            renderDigitalBoard();
+
+            const topPlayed = cardsToPlay[cardsToPlay.length - 1];
+            
+            isRefilling = true;
+            if (isTableEmpty && (topPlayed.rank === 10 || topPlayed.rank === 14)) {
+                logMessage(`⚠️ Kaatokortti (${topPlayed.name}) pelattiin tyhjään pöytään! Botti joutuu nostamaan sen heti.`, "text-amber-300 font-semibold");
+                renderDigitalBoard();
+                
+                setTimeout(() => {
+                    const stackToPickup = [...digitalState.stack];
+                    animateToHand(document.getElementById('top-stack-card'), document.getElementById('bot-hand-display'), stackToPickup[stackToPickup.length - 1], false, () => {
+                        digitalState.botHand.push(...stackToPickup);
+                        digitalState.botHand = sortCards(digitalState.botHand);
+                        digitalState.stack = [];
+                        handlePlayerRefill(null, () => {
+                            isRefilling = false;
+                            digitalState.currentTurn = 'PLAYER';
+                            if (!checkWinConditions()) { renderDigitalBoard(); triggerAIEvaluation(); }
+                        });
+                    });
+                }, 400);
+                return;
+            }
+
+            if (checkStackClear(digitalState.stack)) {
+                logMessage("💥 Pino kaatui! Saat uuden vuoron.", "text-amber-400 font-bold");
+                isRefilling = true;
+                animateStackToDiscard(() => {
+                    handlePlayerRefill(null, () => {
+                        isRefilling = false;
+                        digitalState.currentTurn = 'PLAYER';
+                        if (!checkWinConditions()) renderDigitalBoard();
+                    });
+                });
+            } else {
+                handlePlayerRefill(topPlayed.rank, () => {
+                    isRefilling = false;
+                    digitalState.currentTurn = 'BOT';
+                    if (!checkWinConditions()) {
+                        renderDigitalBoard();
+                        setTimeout(executeBotTurn, 400);
+                    }
+                });
+            }
+        });
+    }
+
+    function playerTakeStack() {
+        if (digitalState.currentTurn !== 'PLAYER' || isAnimating || isRefilling || digitalState.stack.length === 0 || digitalState.gameOver) return;
+
+        const pickedUp = [...digitalState.stack];
+        renderDigitalBoard();
+        animateStackPickup(document.getElementById('play-stack-cards'), document.getElementById('player-hand-display'), pickedUp, true, () => {
+            digitalState.playerHand.push(...pickedUp);
+            digitalState.playerHand = sortCards(digitalState.playerHand);
+            digitalState.knownOppCards.push(...pickedUp);
+            logMessage(`Nostit pinon käteesi (${digitalState.stack.length} korttia).`);
+            digitalState.stack = [];
+            digitalState.selectedCardIds = [];
+            digitalState.currentTurn = 'BOT';
+            renderDigitalBoard();
+            setTimeout(executeBotTurn, 400);
+        });
+    }
+
+    function tryDrawFromDeck() {
+        if (digitalState.currentTurn !== 'PLAYER' || isAnimating || isRefilling || digitalState.gameOver) return;
+        if (digitalState.playerHand.length !== 5) {
+            logMessage("⚠️ Pakasta kokeileminen vaatii täsmälleen 5 korttia kädessä!", "text-rose-400");
+            return;
+        }
+        if (digitalState.deck.length === 0) return;
+        
+        const drawnCard = digitalState.deck.pop();
+        logMessage(`Kokeilit onnea pakasta ja nostit: ${drawnCard.name}${drawnCard.suit}`);
+
+        const fromEl = document.getElementById('deck-element');
+        const targetStackEl = document.getElementById('play-stack-element');
+
+        animateCardMovement(fromEl, targetStackEl, drawnCard, () => {
+            const isTableEmpty = digitalState.stack.length === 0;
+            isRefilling = true;
+
+            if (isValidMove([drawnCard], digitalState.stack)) {
+                digitalState.stack.push(drawnCard);
+                logMessage(`Kortti kävi pinoon!`, "text-emerald-400");
+                renderDigitalBoard();
+
+                if (isTableEmpty && (drawnCard.rank === 10 || drawnCard.rank === 14)) {
+                    logMessage(`⚠️ Nosto pakasta tyhjään pöytään oli kaatokortti (${drawnCard.name})! Botti joutuu nostamaan sen.`, "text-amber-300 font-semibold");
+                    setTimeout(() => {
+                        const forced = [...digitalState.stack];
+                        animateToHand(document.getElementById('top-stack-card'), document.getElementById('bot-hand-display'), forced[forced.length - 1], false, () => {
+                            digitalState.botHand.push(...forced);
+                            digitalState.botHand = sortCards(digitalState.botHand);
+                            digitalState.stack = [];
+                            handlePlayerRefill(null, () => {
+                                isRefilling = false;
+                                digitalState.currentTurn = 'PLAYER';
+                                if (!checkWinConditions()) { renderDigitalBoard(); triggerAIEvaluation(); }
+                            });
+                        });
+                    }, 400);
+                    return;
+                } else if (checkStackClear(digitalState.stack)) {
+                    logMessage("💥 Pino kaatui! Saat uuden vuoron.", "text-amber-400 font-bold");
+                    animateStackToDiscard(() => handlePlayerRefill(null, () => {
+                        isRefilling = false;
+                        digitalState.currentTurn = 'PLAYER';
+                        if (!checkWinConditions()) renderDigitalBoard();
+                    }));
+                } else {
+                    handlePlayerRefill(drawnCard.rank, () => {
+                        isRefilling = false;
+                        digitalState.currentTurn = 'BOT';
+                        if (!checkWinConditions()) {
+                            renderDigitalBoard();
+                            setTimeout(executeBotTurn, 400);
+                        }
+                    });
+                }
+            } else {
+                logMessage(`Kortti EI käynyt pinoon! Joudut nostamaan koko pinon.`, "text-rose-400");
+                const failedStack = [...digitalState.stack];
+                let movements = failedStack.length ? 2 : 1;
+                const finishPickup = () => {
+                    movements--;
+                    if (movements > 0) return;
+                    digitalState.playerHand.push(drawnCard, ...failedStack);
+                    digitalState.knownOppCards.push(drawnCard, ...failedStack);
+                    digitalState.playerHand = sortCards(digitalState.playerHand);
+                    digitalState.stack = [];
+                    isRefilling = false;
+                    digitalState.currentTurn = 'BOT';
+                    if (!checkWinConditions()) { renderDigitalBoard(); setTimeout(executeBotTurn, 400); }
+                };
+                renderDigitalBoard();
+                animateToHand(document.getElementById('play-stack-element'), document.getElementById('player-hand-display'), drawnCard, true, finishPickup);
+                if (failedStack.length) animateStackPickup(document.getElementById('play-stack-cards'), document.getElementById('player-hand-display'), failedStack, true, finishPickup);
+            }
+        });
+    }
+
+    function executeBotTurn() {
+        if (digitalState.gameOver) return;
+        triggerAIEvaluation();
+
+        document.getElementById('bot-thinking-indicator').classList.remove('hidden');
+
+        setTimeout(() => {
+            const aiResult = aiEngine.getBestMove({
+                botHand: digitalState.botHand,
+                stack: digitalState.stack,
+                oppHandCount: digitalState.playerHand.length,
+                deckCount: digitalState.deck.length,
+                discardPile: digitalState.discardPile,
+                knownOppCards: digitalState.knownOppCards
+            });
+            if (Number.isFinite(aiResult.winRate)) {
+                document.getElementById('win-rate-text').innerText = `${aiResult.winRate}%`;
+                document.getElementById('win-rate-bar').style.width = `${aiResult.winRate}%`;
+            }
+
+            document.getElementById('bot-thinking-indicator').classList.add('hidden');
+
+            const move = aiResult.move || aiResult;
+            const isTableEmpty = digitalState.stack.length === 0;
+
+            if (move.type === 'DRAW_FROM_DECK') {
+                if (digitalState.deck.length === 0 || digitalState.botHand.length !== 5) { digitalState.currentTurn = 'PLAYER'; renderDigitalBoard(); return; }
+                const drawnCard = digitalState.deck.pop();
+                animateCardMovement(document.getElementById('deck-element'), document.getElementById('play-stack-element'), null, () => {
+                    isRefilling = true;
+                    if (!isValidMove([drawnCard], digitalState.stack)) {
+                        digitalState.botHand.push(drawnCard, ...digitalState.stack);
+                        digitalState.botHand = sortCards(digitalState.botHand);
+                        digitalState.stack = [];
+                        isRefilling = false;
+                        digitalState.currentTurn = 'PLAYER';
+                        logMessage("🤖 Botti kokeili pakasta, mutta kortti ei käynyt ja se nosti pinon.", "text-indigo-300");
+                        if (!checkWinConditions()) { renderDigitalBoard(); triggerAIEvaluation(); }
+                        return;
+                    }
+                    digitalState.stack.push(drawnCard);
+                    logMessage("🤖 Botti kokeili pakasta ja löysi sopivan kortin.", "text-indigo-300");
+                    renderDigitalBoard();
+                    if (isTableEmpty && (drawnCard.rank === 10 || drawnCard.rank === 14)) {
+                        const forced = [...digitalState.stack];
+                        renderDigitalBoard();
+                        animateToHand(document.getElementById('top-stack-card'), document.getElementById('player-hand-display'), forced[forced.length - 1], true, () => {
+                            digitalState.playerHand.push(...forced);
+                            digitalState.playerHand = sortCards(digitalState.playerHand);
+                            digitalState.knownOppCards.push(...forced);
+                            digitalState.stack = [];
+                            handleBotRefill(null, () => {
+                                isRefilling = false;
+                                digitalState.currentTurn = 'BOT';
+                                if (!checkWinConditions()) { renderDigitalBoard(); executeBotTurn(); }
+                            });
+                        });
+                    } else if (checkStackClear(digitalState.stack)) {
+                        animateStackToDiscard(() => handleBotRefill(null, () => {
+                            isRefilling = false;
+                            digitalState.currentTurn = 'BOT';
+                            if (!checkWinConditions()) { renderDigitalBoard(); executeBotTurn(); }
+                        }));
+                    } else {
+                        handleBotRefill(drawnCard.rank, () => {
+                            isRefilling = false;
+                            digitalState.currentTurn = 'PLAYER';
+                            if (!checkWinConditions()) { renderDigitalBoard(); triggerAIEvaluation(); }
+                        });
+                    }
+                });
+                return;
+            }
+
+            if (move.type === 'PLAY' && move.cards && move.cards.length > 0) {
+                const sourceCardEls = move.cards.map(card => {
+                    const index = digitalState.botHand.findIndex(c => c.id === card.id);
+                    return document.getElementById(`bot-card-${index}`);
+                }).filter(Boolean);
+                const targetStackEl = document.getElementById('play-stack-element');
+
+                animateCardGroup(sourceCardEls, targetStackEl, move.cards, () => {
+                    digitalState.botHand = digitalState.botHand.filter(c => !move.cards.some(mc => mc.id === c.id));
+                    digitalState.stack.push(...move.cards);
+
+                    logMessage(`🤖 Botti pelasi: ${move.cards.map(c => c.name + c.suit).join(', ')}`, "text-indigo-300");
+                    renderDigitalBoard();
+
+                    const topPlayed = move.cards[move.cards.length - 1];
+                    isRefilling = true;
+
+                    if (isTableEmpty && (topPlayed.rank === 10 || topPlayed.rank === 14)) {
+                        logMessage(`⚠️ Botti pelasi kaatokortin (${topPlayed.name}) tyhjään pöytään! Sinä joudut nostamaan sen heti.`, "text-amber-300 font-semibold");
+                        renderDigitalBoard();
+                        
+                        setTimeout(() => {
+                            const forced = [...digitalState.stack];
+                            animateToHand(document.getElementById('top-stack-card'), document.getElementById('player-hand-display'), forced[forced.length - 1], true, () => {
+                                digitalState.playerHand.push(...forced);
+                                digitalState.playerHand = sortCards(digitalState.playerHand);
+                                digitalState.knownOppCards.push(...forced);
+                                digitalState.stack = [];
+                                handleBotRefill(null, () => {
+                                    isRefilling = false;
+                                    digitalState.currentTurn = 'BOT';
+                                    if (!checkWinConditions()) { renderDigitalBoard(); setTimeout(executeBotTurn, 400); }
+                                });
+                            });
+                        }, 400);
+                        return;
+                    }
+
+                    if (checkStackClear(digitalState.stack)) {
+                        logMessage("💥 Botti kaatoi pinon ja saa uuden vuoron!", "text-amber-400 font-bold");
+                        animateStackToDiscard(() => handleBotRefill(null, () => {
+                            isRefilling = false;
+                            digitalState.currentTurn = 'BOT';
+                            if (!checkWinConditions()) { renderDigitalBoard(); executeBotTurn(); }
+                        }));
+                        return;
+                    } else {
+                        handleBotRefill(topPlayed.rank, () => {
+                            isRefilling = false;
+                            digitalState.currentTurn = 'PLAYER';
+                            if (!checkWinConditions()) {
+                                renderDigitalBoard();
+                                triggerAIEvaluation();
+                            }
+                        });
+                    }
+                });
+            } else {
+                const pickedUp = [...digitalState.stack];
+                renderDigitalBoard();
+                animateStackPickup(document.getElementById('play-stack-cards'), document.getElementById('bot-hand-display'), pickedUp, false, () => {
+                    logMessage(`🤖 Botti ei voinut pelata ja nosti pinon (${digitalState.stack.length} korttia).`, "text-indigo-300");
+                    digitalState.botHand.push(...digitalState.stack);
+                    digitalState.botHand = sortCards(digitalState.botHand);
+                    digitalState.stack = [];
+                    digitalState.currentTurn = 'PLAYER';
+
+                    if (!checkWinConditions()) {
+                        renderDigitalBoard();
+                        triggerAIEvaluation();
+                    }
+                });
+            }
+        }, 300);
+    }
+
+    function logMessage(msg, colorClass = "text-slate-300") {
+        const logEl = document.getElementById('game-log');
+        const entry = document.createElement('div');
+        entry.className = `log-entry ${colorClass}`;
+        entry.innerText = `> ${msg}`;
+        
+        if (logEl) {
+            logEl.appendChild(entry);
+            logEl.scrollTop = logEl.scrollHeight;
+        }
+    }
+
+    function showToast(message, type = 'info') {
+        const region = document.getElementById('toast-region');
+        if (!region) return;
+        const toast = document.createElement('div');
+        const color = type === 'success' ? 'border-emerald-500 text-emerald-100' : type === 'warning' ? 'border-amber-500 text-amber-100' : 'border-indigo-500 text-slate-100';
+        toast.className = `pointer-events-auto bg-slate-900/95 border-l-4 ${color} px-4 py-3 rounded-lg shadow-xl text-sm max-w-sm transition-opacity duration-300`;
+        toast.textContent = message;
+        region.appendChild(toast);
+        setTimeout(() => { toast.style.opacity = '0'; setTimeout(() => toast.remove(), 320); }, 3200);
+    }
+
+    function clearLog() {
+        const logEl = document.getElementById('game-log');
+        if (logEl) logEl.innerHTML = '';
+    }
+
+    function triggerAIEvaluation() {
+        if (digitalState.gameOver) return;
+        if (digitalState.currentTurn !== 'BOT') {
+            document.getElementById('win-rate-text').innerText = '—';
+            document.getElementById('win-rate-bar').style.width = '0%';
+            return;
+        }
+        const generation = ++aiEvaluationGeneration;
+        const schedule = window.requestIdleCallback || ((fn) => setTimeout(fn, 0));
+        schedule(() => {
+            if (generation !== aiEvaluationGeneration || digitalState.currentTurn !== 'BOT' || digitalState.gameOver) return;
+            const evaluator = new PaskahousuAIEngine(Math.min(120, aiEngine.simulations));
+            const result = evaluator.getBestMove({
+                botHand: digitalState.botHand,
+                stack: digitalState.stack,
+                oppHandCount: digitalState.playerHand.length,
+                deckCount: digitalState.deck.length,
+                discardPile: digitalState.discardPile,
+                knownOppCards: digitalState.knownOppCards
+            });
+            if (generation !== aiEvaluationGeneration) return;
+            const winRate = Number.isFinite(result.winRate) ? result.winRate : 50;
+            document.getElementById('win-rate-text').innerText = `${winRate}%`;
+            document.getElementById('win-rate-bar').style.width = `${winRate}%`;
+        });
+    }
+
+    /* ==========================================================================
+       5. LIVE ASSISTANT MODE
+       ========================================================================== */
+    function renderLiveAssistant() {
+        const botHandEl = document.getElementById('live-bot-hand');
+        botHandEl.innerHTML = '';
+        liveState.botHand.forEach((card, index) => {
+            const suitClass = card.isRed ? 'red-suit' : 'black-suit';
+            const tag = document.createElement('div');
+            tag.className = "bg-white text-slate-950 font-bold px-2.5 py-1 rounded-lg text-xs flex items-center gap-2 border border-slate-300 shadow";
+            tag.innerHTML = `
+                <span class="${suitClass}">${card.name}${card.suit}</span>
+                <button onclick="removeLiveBotCard(${index})" class="text-slate-400 hover:text-rose-600"><i class="fa-solid fa-xmark"></i></button>
+            `;
+            botHandEl.appendChild(tag);
+        });
+
+        const stackEl = document.getElementById('live-stack-display');
+        stackEl.innerHTML = '';
+        liveState.stack.forEach((card, index) => {
+            const suitClass = card.isRed ? 'red-suit' : 'black-suit';
+            const tag = document.createElement('div');
+            tag.className = "bg-white text-slate-950 font-bold px-2.5 py-1 rounded-lg text-xs flex items-center gap-2 border border-slate-300 shadow";
+            tag.innerHTML = `
+                <span class="${suitClass}">${card.name}${card.suit}</span>
+                <button onclick="removeLiveStackCard(${index})" class="text-slate-400 hover:text-rose-600"><i class="fa-solid fa-xmark"></i></button>
+            `;
+            stackEl.appendChild(tag);
+        });
+
+        updateLiveEngine();
+    }
+
+    function removeLiveBotCard(index) {
+        liveState.botHand.splice(index, 1);
+        renderLiveAssistant();
+    }
+
+    function removeLiveStackCard(index) {
+        const [card] = liveState.stack.splice(index, 1);
+        if (card) {
+            liveState.knownOppCards.push(card);
+            liveState.oppHandCount++;
+            document.getElementById('live-opp-count').value = liveState.oppHandCount;
+        }
+        renderLiveAssistant();
+    }
+
+    function clearLiveStack() {
+        liveState.discardPile.push(...liveState.stack);
+        liveState.stack = [];
+        renderLiveAssistant();
+    }
+
+    function playerTakesLiveStack() {
+        liveState.botHand.push(...liveState.stack);
+        liveState.botHand = sortCards(liveState.botHand);
+        liveState.stack = [];
+        renderLiveAssistant();
+    }
+
+    function resetLiveAssistant() {
+        liveState.botHand = [];
+        liveState.stack = [];
+        liveState.discardPile = [];
+        liveState.knownOppCards = [];
+        liveState.pendingDraw = false;
+        document.getElementById('live-opp-count').value = 5;
+        document.getElementById('live-deck-count').value = 42;
+        renderLiveAssistant();
+    }
+
+    function updateLiveEngine() {
+        const oppValue = Number(document.getElementById('live-opp-count').value);
+        const deckValue = Number(document.getElementById('live-deck-count').value);
+        liveState.oppHandCount = Number.isInteger(oppValue) && oppValue >= 0 && oppValue <= 52 ? oppValue : 5;
+        liveState.deckCount = Number.isInteger(deckValue) && deckValue >= 0 && deckValue <= 52 ? deckValue : 0;
+        document.getElementById('live-opp-count').value = liveState.oppHandCount;
+        document.getElementById('live-deck-count').value = liveState.deckCount;
+
+        const recBox = document.getElementById('live-recommendation-box');
+        
+        if (liveState.botHand.length === 0) {
+            recBox.innerHTML = `<span class="text-slate-500 text-xs">Syötä kortit käteesi laskeaksesi siirron.</span>`;
+            return;
+        }
+
+        const result = new PaskahousuAIEngine(Math.min(240, aiEngine.simulations)).getBestMove({
+            botHand: liveState.botHand,
+            stack: liveState.stack,
+            oppHandCount: liveState.oppHandCount,
+            deckCount: liveState.deckCount,
+            discardPile: liveState.discardPile,
+            knownOppCards: liveState.knownOppCards
+        });
+
+        const bestMove = result && result.move ? result.move : (result || { type: 'TAKE_STACK', cards: [] });
+        const winRate = result && result.winRate !== undefined ? result.winRate : 50;
+
+        document.getElementById('live-winrate').innerText = `${winRate}%`;
+        document.getElementById('live-winrate-bar').style.width = `${winRate}%`;
+
+        if (bestMove.type === 'DRAW_FROM_DECK') {
+            recBox.innerHTML = `<div class="text-xs text-blue-400 font-bold uppercase tracking-wider mb-1">Kokeile pakasta:</div><div class="text-xl font-black text-white">Syötä botin nostama kortti</div>`;
+        } else if (bestMove.type === 'PLAY' && bestMove.cards && bestMove.cards.length > 0) {
+            const cardStr = bestMove.cards.map(c => `${c.name}${c.suit}`).join(', ');
+            recBox.innerHTML = `
+                <div class="text-xs text-emerald-400 font-bold uppercase tracking-wider mb-1">Pelaa pinoon:</div>
+                <div class="text-2xl sm:text-3xl font-black text-white font-mono tracking-tight">${cardStr}</div>
+            `;
+        } else {
+            recBox.innerHTML = `
+                <div class="text-xs text-amber-400 font-bold uppercase tracking-wider mb-1">Suositeltu siirto:</div>
+                <div class="text-xl sm:text-2xl font-black text-white">Nosta pino käteesi</div>
+            `;
+        }
+    }
+
+    function executeLiveBotMove() {
+        const result = new PaskahousuAIEngine(Math.min(240, aiEngine.simulations)).getBestMove({
+            botHand: liveState.botHand,
+            stack: liveState.stack,
+            oppHandCount: liveState.oppHandCount,
+            deckCount: liveState.deckCount,
+            discardPile: liveState.discardPile,
+            knownOppCards: liveState.knownOppCards
+        });
+
+        const bestMove = result && result.move ? result.move : (result || { type: 'TAKE_STACK', cards: [] });
+
+        if (bestMove.type === 'DRAW_FROM_DECK') {
+            liveState.pendingDraw = true;
+            liveState.targetPicker = 'live_bot_draw';
+            openCardPicker('live_bot_draw');
+            return;
+        }
+        if (bestMove.type === 'PLAY' && bestMove.cards && bestMove.cards.length > 0) {
+            const moveCards = bestMove.cards;
+            liveState.botHand = liveState.botHand.filter(c => !moveCards.some(mc => mc.id === c.id));
+            
+            const wasEmpty = liveState.stack.length === 0;
+            liveState.stack.push(...moveCards);
+            liveState.knownOppCards = liveState.knownOppCards.filter(c => !moveCards.some(m => m.id === c.id));
+
+            const topPlayed = moveCards[moveCards.length - 1];
+            if (wasEmpty && (topPlayed.rank === 10 || topPlayed.rank === 14)) {
+                liveState.knownOppCards.push(...liveState.stack);
+                liveState.oppHandCount += liveState.stack.length;
+                document.getElementById('live-opp-count').value = liveState.oppHandCount;
+                liveState.stack = [];
+            } else if (checkStackClear(liveState.stack)) {
+                liveState.discardPile.push(...liveState.stack);
+                liveState.stack = [];
+            }
+        } else {
+            liveState.botHand.push(...liveState.stack);
+            liveState.botHand = sortCards(liveState.botHand);
+            liveState.stack = [];
+        }
+
+        renderLiveAssistant();
+    }
+
+    /* ==========================================================================
+       6. PHYSICAL VS BOT MODE
+       ========================================================================== */
+    function renderPhysicalBotMode() {
+        const bHandEl = document.getElementById('phys-bot-hand-display');
+        bHandEl.innerHTML = '';
+        physBotState.botHand.forEach((card, index) => {
+            const suitClass = card.isRed ? 'red-suit' : 'black-suit';
+            const tag = document.createElement('div');
+            tag.className = "bg-white text-slate-950 font-bold px-2.5 py-1 rounded-lg text-xs flex items-center gap-2 border border-slate-300 shadow";
+            tag.innerHTML = `
+                <span class="${suitClass}">${card.name}${card.suit}</span>
+                <button onclick="removePhysBotCard(${index})" class="text-slate-400 hover:text-rose-600"><i class="fa-solid fa-xmark"></i></button>
+            `;
+            bHandEl.appendChild(tag);
+        });
+        document.getElementById('phys-bot-count').innerText = `${physBotState.botHand.length} korttia`;
+
+        const stackEl = document.getElementById('phys-stack-display');
+        stackEl.innerHTML = '';
+        physBotState.stack.forEach((card, index) => {
+            const suitClass = card.isRed ? 'red-suit' : 'black-suit';
+            const tag = document.createElement('div');
+            tag.className = "bg-white text-slate-950 font-bold px-2.5 py-1 rounded-lg text-xs flex items-center gap-2 border border-slate-300 shadow";
+            tag.innerHTML = `
+                <span class="${suitClass}">${card.name}${card.suit}</span>
+                <button onclick="removePhysStackCard(${index})" class="text-slate-400 hover:text-rose-600"><i class="fa-solid fa-xmark"></i></button>
+            `;
+            stackEl.appendChild(tag);
+        });
+        document.getElementById('phys-stack-count').innerText = `${physBotState.stack.length} korttia`;
+
+        updatePhysBotEngine();
+    }
+
+    function removePhysBotCard(index) {
+        physBotState.botHand.splice(index, 1);
+        renderPhysicalBotMode();
+    }
+
+    function removePhysStackCard(index) {
+        const [card] = physBotState.stack.splice(index, 1);
+        if (card) {
+            physBotState.knownOppCards.push(card);
+            physBotState.oppHandCount++;
+            document.getElementById('phys-opp-count').value = physBotState.oppHandCount;
+        }
+        renderPhysicalBotMode();
+    }
+
+    function clearPhysStack() {
+        physBotState.discardPile.push(...physBotState.stack);
+        physBotState.stack = [];
+        renderPhysicalBotMode();
+    }
+
+    function physBotTakesStack() {
+        physBotState.botHand.push(...physBotState.stack);
+        physBotState.botHand = sortCards(physBotState.botHand);
+        physBotState.stack = [];
+        renderPhysicalBotMode();
+    }
+
+    function resetPhysicalBotMode() {
+        physBotState.botHand = [];
+        physBotState.stack = [];
+        physBotState.discardPile = [];
+        physBotState.knownOppCards = [];
+        physBotState.pendingDraw = false;
+        physBotState.oppHandCount = 5;
+        physBotState.deckCount = 42;
+        document.getElementById('phys-opp-count').value = 5;
+        document.getElementById('phys-deck-count').value = 42;
+        renderPhysicalBotMode();
+    }
+
+    function updatePhysBotEngine() {
+        const oppValue = Number(document.getElementById('phys-opp-count').value);
+        const deckValue = Number(document.getElementById('phys-deck-count').value);
+        physBotState.oppHandCount = Number.isInteger(oppValue) && oppValue >= 0 && oppValue <= 52 ? oppValue : 5;
+        physBotState.deckCount = Number.isInteger(deckValue) && deckValue >= 0 && deckValue <= 52 ? deckValue : 0;
+        document.getElementById('phys-opp-count').value = physBotState.oppHandCount;
+        document.getElementById('phys-deck-count').value = physBotState.deckCount;
+        const actionBox = document.getElementById('phys-bot-action-box');
+
+        if (physBotState.botHand.length === 0) {
+            actionBox.innerHTML = `<span class="text-slate-500 text-xs">Syötä botille vähintään 1 kortti käteen.</span>`;
+            return;
+        }
+
+        const result = new PaskahousuAIEngine(Math.min(240, aiEngine.simulations)).getBestMove({
+            botHand: physBotState.botHand,
+            stack: physBotState.stack,
+            oppHandCount: physBotState.oppHandCount,
+            deckCount: physBotState.deckCount,
+            discardPile: physBotState.discardPile,
+            knownOppCards: physBotState.knownOppCards
+        });
+
+        const bestMove = result && result.move ? result.move : (result || { type: 'TAKE_STACK', cards: [] });
+
+        if (bestMove.type === 'DRAW_FROM_DECK') {
+            actionBox.innerHTML = `<div class="text-xs text-blue-400 font-bold uppercase tracking-wider mb-1">Botin siirto:</div><div class="text-2xl font-black text-white">Kokeile pakasta</div>`;
+        } else if (bestMove.type === 'PLAY' && bestMove.cards && bestMove.cards.length > 0) {
+            const cardStr = bestMove.cards.map(c => `${c.name}${c.suit}`).join(', ');
+            actionBox.innerHTML = `
+                <div class="text-xs text-emerald-400 font-bold uppercase tracking-wider mb-1">Botti pelaa kortin/kortit:</div>
+                <div class="text-3xl sm:text-4xl font-black text-white font-mono tracking-tight">${cardStr}</div>
+            `;
+        } else {
+            actionBox.innerHTML = `
+                <div class="text-xs text-rose-400 font-bold uppercase tracking-wider mb-1">Botin pakollinen siirto:</div>
+                <div class="text-2xl font-black text-white">Botti nostaa pinon!</div>
+            `;
+        }
+    }
+
+    function confirmPhysBotAction() {
+        const result = new PaskahousuAIEngine(Math.min(240, aiEngine.simulations)).getBestMove({
+            botHand: physBotState.botHand,
+            stack: physBotState.stack,
+            oppHandCount: physBotState.oppHandCount,
+            deckCount: physBotState.deckCount,
+            discardPile: physBotState.discardPile,
+            knownOppCards: physBotState.knownOppCards
+        });
+
+        const bestMove = result && result.move ? result.move : (result || { type: 'TAKE_STACK', cards: [] });
+
+        if (bestMove.type === 'DRAW_FROM_DECK') {
+            physBotState.pendingDraw = true;
+            openCardPicker('phys_bot_draw');
+            return;
+        }
+        if (bestMove.type === 'PLAY' && bestMove.cards && bestMove.cards.length > 0) {
+            const moveCards = bestMove.cards;
+            physBotState.botHand = physBotState.botHand.filter(c => !moveCards.some(mc => mc.id === c.id));
+            
+            const wasEmpty = physBotState.stack.length === 0;
+            physBotState.stack.push(...moveCards);
+            physBotState.knownOppCards = physBotState.knownOppCards.filter(c => !moveCards.some(m => m.id === c.id));
+
+            const topPlayed = moveCards[moveCards.length - 1];
+            if (wasEmpty && (topPlayed.rank === 10 || topPlayed.rank === 14)) {
+                physBotState.knownOppCards.push(...physBotState.stack);
+                physBotState.oppHandCount += physBotState.stack.length;
+                document.getElementById('phys-opp-count').value = physBotState.oppHandCount;
+                physBotState.stack = [];
+            } else if (checkStackClear(physBotState.stack)) {
+                physBotState.discardPile.push(...physBotState.stack);
+                physBotState.stack = [];
+            }
+        } else {
+            physBotState.botHand.push(...physBotState.stack);
+            physBotState.botHand = sortCards(physBotState.botHand);
+            physBotState.stack = [];
+            showToast("Botti nosti pinon käteensä.");
+        }
+
+        renderPhysicalBotMode();
+    }
+
+    /* ==========================================================================
+       7. CARD PICKER & MODALS
+       ========================================================================== */
+    function openCardPicker(target) {
+        liveState.targetPicker = target;
+        const modal = document.getElementById('card-picker-modal');
+        const title = document.getElementById('card-picker-title');
+
+        if (target === 'bot_hand') title.innerText = "Lisää kortti käteesi";
+        else if (target === 'stack_add') title.innerText = "Lisää kortti pelipinoon";
+        else if (target === 'live_bot_draw') title.innerText = "Syötä botin pakasta nostama kortti";
+        else if (target === 'phys_bot_hand') title.innerText = "Lisää kortti botin käteen";
+        else if (target === 'phys_bot_draw') title.innerText = "Syötä botin pakasta nostama kortti";
+        else if (target === 'phys_stack_add') title.innerText = "Lisää pelaajan laittama kortti pinoon";
+
+        const grid = document.getElementById('card-picker-grid');
+        grid.innerHTML = '';
+
+        const activeCardIds = new Set();
+        if (target === 'bot_hand') {
+            liveState.botHand.forEach(c => activeCardIds.add(c.id));
+            liveState.stack.forEach(c => activeCardIds.add(c.id));
+            liveState.discardPile.forEach(c => activeCardIds.add(c.id));
+            liveState.knownOppCards.forEach(c => activeCardIds.add(c.id));
+        } else if (target === 'stack_add') {
+            liveState.botHand.forEach(c => activeCardIds.add(c.id));
+            liveState.stack.forEach(c => activeCardIds.add(c.id));
+            liveState.discardPile.forEach(c => activeCardIds.add(c.id));
+        } else if (target === 'live_bot_draw') {
+            liveState.botHand.forEach(c => activeCardIds.add(c.id));
+            liveState.stack.forEach(c => activeCardIds.add(c.id));
+            liveState.discardPile.forEach(c => activeCardIds.add(c.id));
+            liveState.knownOppCards.forEach(c => activeCardIds.add(c.id));
+        } else if (target === 'phys_stack_add') {
+            physBotState.botHand.forEach(c => activeCardIds.add(c.id));
+            physBotState.stack.forEach(c => activeCardIds.add(c.id));
+            physBotState.discardPile.forEach(c => activeCardIds.add(c.id));
+        } else if (target.startsWith('phys_')) {
+            physBotState.botHand.forEach(c => activeCardIds.add(c.id));
+            physBotState.stack.forEach(c => activeCardIds.add(c.id));
+            physBotState.discardPile.forEach(c => activeCardIds.add(c.id));
+            physBotState.knownOppCards.forEach(c => activeCardIds.add(c.id));
+        }
+
+        const allDeck = createDeck();
+        SUITS.forEach(suit => {
+            const column = document.createElement('div');
+            column.className = 'flex flex-col gap-2';
+            allDeck.filter(card => card.suit === suit).forEach(card => {
+                const isAlreadyUsed = activeCardIds.has(card.id);
+                const suitClass = card.isRed ? 'red-suit' : 'black-suit';
+                const btn = document.createElement('button');
+                btn.className = isAlreadyUsed
+                    ? "p-2 bg-slate-950/40 opacity-30 cursor-not-allowed rounded-xl text-center border border-slate-800 flex flex-col items-center justify-center"
+                    : "p-2 bg-slate-800 hover:bg-slate-700 rounded-xl text-center border border-slate-700 flex flex-col items-center justify-center transition";
+                if (isAlreadyUsed) btn.disabled = true;
+                else btn.onclick = () => selectCardFromPicker(card);
+                btn.innerHTML = `<span class="text-xs font-bold ${suitClass}">${card.name}</span><span class="text-base ${suitClass}">${card.suit}</span>`;
+                column.appendChild(btn);
+            });
+            grid.appendChild(column);
+        });
+
+        modal.classList.remove('hidden');
+    }
+
+    function selectCardFromPicker(card) {
+        const target = liveState.targetPicker;
+
+        if (target === 'bot_hand') {
+            liveState.botHand.push(card);
+            liveState.botHand = sortCards(liveState.botHand);
+            renderLiveAssistant();
+        } else if (target === 'stack_add') {
+            liveState.knownOppCards = liveState.knownOppCards.filter(c => c.id !== card.id);
+            liveState.oppHandCount = Math.max(0, liveState.oppHandCount - 1);
+            document.getElementById('live-opp-count').value = liveState.oppHandCount;
+            const wasEmpty = liveState.stack.length === 0;
+            liveState.stack.push(card);
+            if (wasEmpty && (card.rank === 10 || card.rank === 14)) {
+                liveState.botHand.push(...liveState.stack);
+                liveState.botHand = sortCards(liveState.botHand);
+                liveState.stack = [];
+            } else if (checkStackClear(liveState.stack)) {
+                liveState.discardPile.push(...liveState.stack);
+                liveState.stack = [];
+            }
+            renderLiveAssistant();
+        } else if (target === 'live_bot_draw') {
+            liveState.deckCount = Math.max(0, liveState.deckCount - 1);
+            document.getElementById('live-deck-count').value = liveState.deckCount;
+            liveState.pendingDraw = false;
+            if (isValidMove([card], liveState.stack)) {
+                const wasEmpty = liveState.stack.length === 0;
+                liveState.stack.push(card);
+                if (wasEmpty && (card.rank === 10 || card.rank === 14)) {
+                    liveState.knownOppCards.push(...liveState.stack);
+                    liveState.oppHandCount += liveState.stack.length;
+                    document.getElementById('live-opp-count').value = liveState.oppHandCount;
+                    liveState.stack = [];
+                } else if (checkStackClear(liveState.stack)) {
+                    liveState.discardPile.push(...liveState.stack);
+                    liveState.stack = [];
+                }
+            } else {
+                liveState.botHand.push(card, ...liveState.stack);
+                liveState.botHand = sortCards(liveState.botHand);
+                liveState.stack = [];
+            }
+            renderLiveAssistant();
+        } else if (target === 'phys_bot_hand') {
+            physBotState.botHand.push(card);
+            physBotState.botHand = sortCards(physBotState.botHand);
+            renderPhysicalBotMode();
+        } else if (target === 'phys_bot_draw') {
+            physBotState.deckCount = Math.max(0, physBotState.deckCount - 1);
+            document.getElementById('phys-deck-count').value = physBotState.deckCount;
+            physBotState.pendingDraw = false;
+            if (isValidMove([card], physBotState.stack)) {
+                const wasEmpty = physBotState.stack.length === 0;
+                physBotState.stack.push(card);
+                if (wasEmpty && (card.rank === 10 || card.rank === 14)) {
+                    physBotState.knownOppCards.push(...physBotState.stack);
+                    physBotState.oppHandCount += physBotState.stack.length;
+                    document.getElementById('phys-opp-count').value = physBotState.oppHandCount;
+                    physBotState.stack = [];
+                } else if (checkStackClear(physBotState.stack)) {
+                    physBotState.discardPile.push(...physBotState.stack);
+                    physBotState.stack = [];
+                }
+            } else {
+                physBotState.botHand.push(card, ...physBotState.stack);
+                physBotState.botHand = sortCards(physBotState.botHand);
+                physBotState.stack = [];
+            }
+            renderPhysicalBotMode();
+        } else if (target === 'phys_stack_add') {
+            physBotState.knownOppCards = physBotState.knownOppCards.filter(c => c.id !== card.id);
+            physBotState.oppHandCount = Math.max(0, physBotState.oppHandCount - 1);
+            document.getElementById('phys-opp-count').value = physBotState.oppHandCount;
+            const wasEmpty = physBotState.stack.length === 0;
+            physBotState.stack.push(card);
+            
+            if (wasEmpty && (card.rank === 10 || card.rank === 14)) {
+                physBotState.botHand.push(...physBotState.stack);
+                physBotState.botHand = sortCards(physBotState.botHand);
+                physBotState.stack = [];
+            } else if (checkStackClear(physBotState.stack)) {
+                physBotState.discardPile.push(...physBotState.stack);
+                physBotState.stack = [];
+            }
+            renderPhysicalBotMode();
+        }
+
+        closeCardPicker();
+    }
+
+    function closeCardPicker() {
+        document.getElementById('card-picker-modal').classList.add('hidden');
+    }
+
+    function toggleSettingsModal() {
+        document.getElementById('settings-modal').classList.toggle('hidden');
+    }
+
+    function updateSettings(val) {
+        document.getElementById('mcts-sims-val').innerText = val;
+        aiEngine.simulations = parseInt(val) || 800;
+    }
+</script>
+</body>
+</html>
